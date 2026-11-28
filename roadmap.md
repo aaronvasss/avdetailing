@@ -246,3 +246,8 @@
 ## Portal backend release (2026-11-07, owner-authorized)
 - [x] Owner-alert outbox + balance SQL applied; portal, notification, reminder, card-wallet and stripe-webhook functions deployed; signed-out checks passed.
 - [ ] Aaron live test: sign-in, reschedule/cancel, email link, owner alert, card save, small charge + refund.
+
+## GHL export + webhook (2026-11-28)
+- [x] Export Contacts produces a GHL-ready CSV from clients, including each client's latest vehicle and service.
+- [x] push-to-ghl function deployed; new-client and new-booking database triggers send to it in the background.
+- [ ] GHL_WEBHOOK_URL secret: waiting for owner to add it (the function does nothing until it is set).

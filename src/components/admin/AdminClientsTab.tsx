@@ -1,3 +1,4 @@
+import { GHL_CSV_HEADER, clientToGhlRow, ghlExportFilename } from "@/lib/ghl-contacts-export";
 import { useState, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -326,45 +327,46 @@ export function AdminClientsTab() {
     setFileName("");
   };
 
-  const escapeCsvValue = (value: string | null | undefined) => {
-    const stringValue = value ?? "";
-    return `"${stringValue.replace(/"/g, '""')}"`;
+  const fetchAll = async (build: (from: number, to: number) => any) => {
+    const rows: any[] = [];
+    const pageSize = 1000;
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await build(from, from + pageSize - 1);
+      if (error) throw error;
+      rows.push(...(data ?? []));
+      if (!data || data.length < pageSize) break;
+    }
+    return rows;
   };
 
   const handleExportContacts = async () => {
     setExportingContacts(true);
 
     try {
-      const allContacts: Array<{ name: string | null; email: string | null; phone: string | null }> = [];
-      const pageSize = 1000;
-
-      for (let from = 0; ; from += pageSize) {
-        const { data, error } = await (supabase as any)
-          .from("contacts")
-          .select("name,email,phone")
-          .order("created_at", { ascending: false })
-          .range(from, from + pageSize - 1);
-
-        if (error) throw error;
-
-        allContacts.push(...(data ?? []));
-        if (!data || data.length < pageSize) break;
-      }
+      const clients = await fetchAll((f, t) => (supabase as any).from("clients")
+        .select("id,first_name,last_name,full_name,email,phone,address_line1,address_line2,city,state,zip,source,created_at")
+        .order("created_at", { ascending: false }).range(f, t));
+      const vehicles = await fetchAll((f, t) => (supabase as any).from("customer_vehicles")
+        .select("client_id,year,make,model,created_at").not("client_id", "is", null)
+        .order("created_at", { ascending: false }).range(f, t));
+      const bookings = await fetchAll((f, t) => (supabase as any).from("bookings")
+        .select("client_id,scheduled_date,services(name)").not("client_id", "is", null)
+        .order("scheduled_date", { ascending: false }).range(f, t));
+      const vehicleBy = new Map<string, any>();
+      for (const v of vehicles) if (!vehicleBy.has(v.client_id)) vehicleBy.set(v.client_id, v);
+      const serviceBy = new Map<string, string>();
+      for (const b of bookings) if (!serviceBy.has(b.client_id)) serviceBy.set(b.client_id, b.services?.name ?? "");
 
       const csvRows = [
-        "Name,Email,Phone",
-        ...allContacts.map((contact) => [
-          escapeCsvValue(contact.name),
-          escapeCsvValue(contact.email),
-          escapeCsvValue(contact.phone),
-        ].join(",")),
+        GHL_CSV_HEADER,
+        ...clients.map((c) => clientToGhlRow(c, vehicleBy.get(c.id), serviceBy.get(c.id))).filter((r): r is string => r !== null),
       ];
 
       const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = "av-detailing-contacts.csv";
+      link.download = ghlExportFilename();
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
