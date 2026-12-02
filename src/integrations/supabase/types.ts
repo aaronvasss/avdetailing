@@ -3090,6 +3090,7 @@ export type Database = {
         Returns: boolean
       }
       is_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
+      is_known_sms_recipient: { Args: { _phone: string }; Returns: boolean }
       is_manager: { Args: Record<PropertyKey, never>; Returns: boolean }
       is_marketing: { Args: Record<PropertyKey, never>; Returns: boolean }
       is_ops_employee: { Args: Record<PropertyKey, never>; Returns: boolean }

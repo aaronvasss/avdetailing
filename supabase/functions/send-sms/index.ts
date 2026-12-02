@@ -190,6 +190,15 @@ const handler = async (req: Request): Promise<Response> => {
       );
     }
 
+    {
+      const rc = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+      const { data: known } = await rc.rpc("is_known_sms_recipient", { _phone: body.to });
+      if (known !== true) {
+        return new Response(JSON.stringify({ error: "Recipient is not a customer, worker or business number on file" }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      }
+    }
+
     // Validate message length
     if (body.message.length > 1600) {
       return new Response(

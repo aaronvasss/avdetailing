@@ -120,6 +120,13 @@
       "when": 1795831183621,
       "tag": "0016_push_to_ghl_triggers",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796188654901,
+      "tag": "0017_selected_security_fixes_bookings_sms_errors",
+      "breakpoints": true
     }
   ]
 }

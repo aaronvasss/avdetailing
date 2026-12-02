@@ -1,3 +1,4 @@
+import { safeReturnOrigin, safeReturnUrl } from "../_shared/return-origin.ts";
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@18.5.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
@@ -134,6 +135,9 @@ serve(async (req) => {
           subtotal,
           add_ons_total,
           guest_email,
+          user_id,
+          status,
+          payment_status,
           services (slug, name)
         `;
 
@@ -189,6 +193,16 @@ serve(async (req) => {
       }
 
 
+      // Only the booking's owner (or anyone holding a guest booking's id) may start
+      // checkout, and never for an already-paid or closed booking.
+      const ownerOk = (booking as any).user_id ? (booking as any).user_id === user?.id : true;
+      const openOk = !["paid", "refunded"].includes(String((booking as any).payment_status ?? ""))
+        && !["cancelled", "canceled", "completed", "no_show", "confirmed", "in_progress"].includes(String((booking as any).status ?? ""));
+      if (!ownerOk || !openOk) {
+        return new Response(JSON.stringify({ code: "booking_not_payable", error: "This booking can't be paid online right now." }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 403 });
+      }
+
       const serviceName = (booking.services as any)?.name || 'Detailing Service';
       
       logStep("Booking found", { 
@@ -231,7 +245,7 @@ serve(async (req) => {
       }
     }
 
-    const origin = req.headers.get("origin") || "https://avdetailing.net";
+    const origin = safeReturnOrigin(req);
 
     // Build session metadata
     const sessionMetadata: Record<string, string> = {
@@ -285,8 +299,8 @@ serve(async (req) => {
       customer_email: customerId ? undefined : userEmail || undefined,
       line_items: lineItems,
       mode: mode,
-      success_url: success_url || `${origin}/booking/success?session_id={CHECKOUT_SESSION_ID}&booking_id=${booking_id || ''}`,
-      cancel_url: cancel_url || `${origin}/booking/canceled?booking_id=${booking_id || ''}`,
+      success_url: safeReturnUrl(success_url) || `${origin}/booking/success?session_id={CHECKOUT_SESSION_ID}&booking_id=${booking_id || ''}`,
+      cancel_url: safeReturnUrl(cancel_url) || `${origin}/booking/canceled?booking_id=${booking_id || ''}`,
       metadata: sessionMetadata,
     };
 
@@ -308,7 +322,8 @@ serve(async (req) => {
           payment_status: 'pending',
           payment_method: 'online'
         })
-        .eq("id", booking_id);
+        .eq("id", booking_id)
+        .not("payment_status", "in", "(paid,refunded)");
       logStep("Booking updated with session ID", { booking_id });
     }
 

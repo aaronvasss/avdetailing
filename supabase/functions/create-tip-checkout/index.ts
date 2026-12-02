@@ -1,3 +1,4 @@
+import { safeReturnOrigin, safeReturnUrl } from "../_shared/return-origin.ts";
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@18.5.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -93,8 +94,8 @@ serve(async (req) => {
         },
       ],
       mode: "payment",
-      success_url: `${req.headers.get("origin")}/booking-success?booking_id=${booking_id}&tip=success`,
-      cancel_url: `${req.headers.get("origin")}/booking-success?booking_id=${booking_id}&tip=cancelled`,
+      success_url: `${safeReturnOrigin(req)}/booking-success?booking_id=${booking_id}&tip=success`,
+      cancel_url: `${safeReturnOrigin(req)}/booking-success?booking_id=${booking_id}&tip=cancelled`,
       metadata: {
         booking_id,
         payment_type: "tip",

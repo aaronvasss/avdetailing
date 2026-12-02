@@ -185,6 +185,15 @@ const handler = async (req: Request): Promise<Response> => {
       );
     }
 
+    {
+      const rc = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+      const { data: known } = await rc.rpc("is_known_sms_recipient", { _phone: body.customerPhone });
+      if (known !== true) {
+        return new Response(JSON.stringify({ error: "Recipient is not a customer, worker or business number on file" }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      }
+    }
+
     // Fetch business settings from database
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
     const { smsSenderPhone, publicPhone } = await getBusinessSettings(supabase);
