@@ -21,6 +21,9 @@ import {
   RefreshCw
 } from "lucide-react";
 import { toast } from "sonner";
+import { ProductCostInput } from "./ProductCostInput";
+import { fetchProductCosts } from "@/lib/job-costs-store";
+import type { ProductCostType } from "@/lib/job-costs";
 
 interface Service {
   id: string;
@@ -45,7 +48,17 @@ interface ServiceAddOn {
   service_id: string | null;
 }
 
+interface ServicePackage {
+  id: string;
+  name: string;
+  vehicle_type: string;
+  price: number;
+  service_id: string | null;
+}
+
 export function AdminServicesTab() {
+  const [packages, setPackages] = useState<ServicePackage[]>([]);
+  const [productCosts, setProductCosts] = useState<Record<string, number | null>>({});
   const [services, setServices] = useState<Service[]>([]);
   const [addOns, setAddOns] = useState<ServiceAddOn[]>([]);
   const [loading, setLoading] = useState(true);
@@ -81,6 +94,20 @@ export function AdminServicesTab() {
 
       setServices(servicesRes.data || []);
       setAddOns(addOnsRes.data || []);
+
+      // Admin-only cost data: a failure here must not hide the pricing screen.
+      try {
+        const [packagesRes, costs] = await Promise.all([
+          supabase.from("service_packages").select("id, name, vehicle_type, price, service_id").eq("is_active", true).order("service_id").order("sort_order").order("id"),
+          fetchProductCosts(),
+        ]);
+        if (packagesRes.error) throw packagesRes.error;
+        setPackages(packagesRes.data || []);
+        setProductCosts(Object.fromEntries(costs.map(c => [`${c.item_type}:${c.item_id}`, c.product_cost])));
+      } catch (costError) {
+        console.error("Error fetching product costs:", costError);
+        toast.error("Failed to load product costs");
+      }
     } catch (error) {
       console.error("Error fetching services:", error);
       toast.error("Failed to load services");
@@ -195,6 +222,15 @@ export function AdminServicesTab() {
   };
 
   const activeServices = services.filter(s => !s.name.startsWith("[DELETED]"));
+  const costCell = (type: ProductCostType, id: string, name: string) => (
+    <ProductCostInput
+      itemType={type}
+      itemId={id}
+      name={name}
+      value={productCosts[`${type}:${id}`] ?? null}
+      onSaved={value => setProductCosts(prev => ({ ...prev, [`${type}:${id}`]: value }))}
+    />
+  );
 
   if (loading) {
     return (
@@ -234,6 +270,7 @@ export function AdminServicesTab() {
                   <TableHead>Category</TableHead>
                   <TableHead className="text-right">Base Price</TableHead>
                   <TableHead className="text-right">Duration</TableHead>
+                  <TableHead className="text-right">Product cost per job ($)</TableHead>
                   <TableHead className="text-center">Active</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -260,6 +297,7 @@ export function AdminServicesTab() {
                     <TableCell className="text-right">
                       <span className="text-muted-foreground">{service.duration_minutes} min</span>
                     </TableCell>
+                    <TableCell className="text-right">{costCell("service", service.id, service.name)}</TableCell>
                     <TableCell className="text-center">
                       <Switch
                         checked={service.is_active ?? true}
@@ -296,6 +334,40 @@ export function AdminServicesTab() {
         </CardContent>
       </Card>
 
+      {/* Package product costs (prices are shown for reference only) */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Package product costs</CardTitle>
+          <CardDescription>
+            What the products for one job cost you. Leave empty if not set; a package cost replaces its service cost. Only admins can see these.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="rounded-md border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Package</TableHead>
+                  <TableHead>Vehicle</TableHead>
+                  <TableHead className="text-right">Price</TableHead>
+                  <TableHead className="text-right">Product cost per job ($)</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {packages.map((pkg) => (
+                  <TableRow key={pkg.id}>
+                    <TableCell className="font-medium">{pkg.name}</TableCell>
+                    <TableCell><Badge variant="outline">{pkg.vehicle_type}</Badge></TableCell>
+                    <TableCell className="text-right"><span className="font-mono">${pkg.price}</span></TableCell>
+                    <TableCell className="text-right">{costCell("package", pkg.id, `${pkg.name} (${pkg.vehicle_type})`)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Add-Ons Table */}
       <Card>
         <CardHeader>
@@ -310,6 +382,7 @@ export function AdminServicesTab() {
                   <TableHead>Add-On</TableHead>
                   <TableHead className="text-right">Price</TableHead>
                   <TableHead className="text-right">Duration</TableHead>
+                  <TableHead className="text-right">Product cost per job ($)</TableHead>
                   <TableHead className="text-center">Active</TableHead>
                 </TableRow>
               </TableHeader>
@@ -334,6 +407,7 @@ export function AdminServicesTab() {
                         {addOn.duration_minutes ? `+${addOn.duration_minutes} min` : "—"}
                       </span>
                     </TableCell>
+                    <TableCell className="text-right">{costCell("add_on", addOn.id, addOn.name)}</TableCell>
                     <TableCell className="text-center">
                       <Switch
                         checked={addOn.is_active ?? true}

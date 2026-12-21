@@ -15,6 +15,7 @@ import { BlockedDatesManager } from "./BlockedDatesManager";
 import { AdminGoogleReviews } from "./AdminGoogleReviews";
 import { AdminGhlSync } from "./AdminGhlSync";
 import { AdminGoogleRatingSettings } from "./AdminGoogleRatingSettings";
+import { TravelCostSettings } from "./TravelCostSettings";
 
 interface BusinessSetting {
   key: string;
@@ -177,6 +178,8 @@ export function AdminSettingsTab() {
 
       {/* Blocked Dates */}
       <BlockedDatesManager />
+
+      <TravelCostSettings />
 
       <AdminGoogleReviews />
       <AdminGhlSync />

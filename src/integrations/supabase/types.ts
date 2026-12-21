@@ -219,6 +219,39 @@ export type Database = {
           },
         ]
       }
+      booking_costs: {
+        Row: {
+          booking_id: string
+          expense_note: string | null
+          extra_expense: number | null
+          travel_miles: number | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          booking_id: string
+          expense_note?: string | null
+          extra_expense?: number | null
+          travel_miles?: number | null
+          updated_at?: string
+        }
+        Update: {
+          booking_id?: string
+          expense_note?: string | null
+          extra_expense?: number | null
+          travel_miles?: number | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "booking_costs_booking_id_fkey"
+            columns: ["booking_id"]
+            isOneToOne: true
+            referencedRelation: "bookings"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       booking_internal_notes: {
         Row: {
           booking_id: string
@@ -757,6 +790,31 @@ export type Database = {
           phone?: string | null
           service?: string | null
           source?: string
+        }
+        Relationships: []
+      }
+      cost_settings: {
+        Row: {
+          id: boolean
+          travel_flat_amount: number | null
+          travel_mode: string
+          travel_rate_per_mile: number | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: boolean
+          travel_flat_amount?: number | null
+          travel_mode?: string
+          travel_rate_per_mile?: number | null
+          updated_at?: string
+        }
+        Update: {
+          id?: boolean
+          travel_flat_amount?: number | null
+          travel_mode?: string
+          travel_rate_per_mile?: number | null
+          updated_at?: string
         }
         Relationships: []
       }
@@ -2057,6 +2115,28 @@ export type Database = {
         Update: {
           id?: boolean
           token?: string
+        }
+        Relationships: []
+      }
+      product_costs: {
+        Row: {
+          item_id: string
+          item_type: string
+          product_cost: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          item_id: string
+          item_type: string
+          product_cost: number
+          updated_at?: string
+        }
+        Update: {
+          item_id?: string
+          item_type?: string
+          product_cost?: number
+          updated_at?: string
         }
         Relationships: []
       }

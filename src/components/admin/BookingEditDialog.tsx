@@ -33,6 +33,8 @@ import { generateBookingReceiptHTML, openReceiptPrintWindow } from "@/lib/genera
 import { AppointmentPaymentApproval } from '@/components/account/AppointmentPaymentApproval';
 import { AppointmentDocuments } from '@/components/account/AppointmentDocuments';
 import { AccountActivity } from '@/components/account/AccountActivity';
+import { useBookingCosts } from '@/hooks/useBookingCosts';
+import { BookingCostFields } from './BookingCostFields';
 
 interface Booking {
   id: string;
@@ -137,6 +139,7 @@ export function BookingEditDialog({ booking, open, onOpenChange, onSave, isAdmin
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState("details");
   const { workers } = useWorkersList();
+  const jobCosts = useBookingCosts(booking?.id, open && isAdmin);
   
   // Form state
   const [scheduledDate, setScheduledDate] = useState<Date | undefined>();
@@ -544,6 +547,8 @@ export function BookingEditDialog({ booking, open, onOpenChange, onSave, isAdmin
 
   const handleSave = async () => {
     if (!booking || !scheduledDate) return;
+    const costProblem = jobCosts.validate();
+    if (costProblem) { toast.error(costProblem); return; }
     
     setSaving(true);
     
@@ -630,6 +635,11 @@ export function BookingEditDialog({ booking, open, onOpenChange, onSave, isAdmin
       console.error("Update error:", error);
       setSaving(false);
       return;
+    }
+
+    try { await jobCosts.save(); } catch (costErr) {
+      console.error("Job cost save failed:", costErr);
+      toast.error("Booking saved, but the job costs could not be saved");
     }
 
     // Sync booking_add_ons: remove old, insert new
@@ -1290,6 +1300,8 @@ export function BookingEditDialog({ booking, open, onOpenChange, onSave, isAdmin
                     </div>
                   </div>
                 )}
+
+                <BookingCostFields costs={jobCosts} />
 
                 <Separator />
 

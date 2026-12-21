@@ -134,6 +134,13 @@
       "when": 1797818841781,
       "tag": "0018_public_full_start_times",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797828506646,
+      "tag": "0019_admin_cost_settings",
+      "breakpoints": true
     }
   ]
 }
