@@ -18,6 +18,10 @@ Deno.serve(createRescheduleHandler({
   db, cors: corsHeaders, now: () => new Date(),
   verifyLink: (id, token) => verifyAppointmentLink(db, id, token, new Date()),
   parse: (body) => { const result = schema.safeParse(body); return result.success ? result.data : null; },
+  isAdmin: async (userId) => {
+    const { data } = await db.from("user_roles").select("role").eq("user_id", userId).eq("role", "admin").limit(1);
+    return Boolean(data?.length);
+  },
   authenticate: async (authorization) => {
     const { data, error } = await createClient(url, anon, { global: { headers: { Authorization: authorization } } }).auth.getUser();
     return error ? null : data.user?.id ?? null;

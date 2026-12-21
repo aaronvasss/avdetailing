@@ -10,6 +10,8 @@ export interface RescheduleDependencies {
   now: () => Date;
   cors: Record<string, string>;
   verifyLink?: (bookingId: string, token: string) => Promise<boolean>;
+  /** Looks the role up in user_roles for the authenticated user; never trusts request input. */
+  isAdmin?: (userId: string) => Promise<boolean>;
 }
 
 /** Dependency-injected server flow: tests use only an in-memory database and intercepted senders. */
@@ -31,7 +33,8 @@ export function createRescheduleHandler(deps: RescheduleDependencies) {
       const { data: booking, error: bookingError } = await db.from("bookings")
         .select("id, user_id, status, duration_minutes, scheduled_date, scheduled_time, updated_at, guest_name, services(name)").eq("id", bookingId).maybeSingle();
       if (bookingError) throw bookingError;
-      if (!booking || (!linkVerified && booking.user_id !== userId)) return reply(404, { error: "Appointment not found." });
+      const adminOverride = Boolean(userId && !linkVerified && deps.isAdmin && await deps.isAdmin(userId));
+      if (!booking || (!linkVerified && !adminOverride && booking.user_id !== userId)) return reply(404, { error: "Appointment not found." });
       const sameTime = (a: string, b: string) => a.slice(0, 5) === b.slice(0, 5);
       // A retry after a lost success response must not send again or update pending status again.
       if (booking.scheduled_date === newDate && sameTime(booking.scheduled_time, newTime)) {
@@ -54,12 +57,22 @@ export function createRescheduleHandler(deps: RescheduleDependencies) {
       if (blockedResult.error || capacityResult.error || dayResult.error) throw new Error("Availability could not be verified.");
       const todayChicago = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(deps.now());
       const problem = rescheduleProblem({
-        status: booking.status, newDate, newTime, duration: booking.duration_minutes, todayChicago,
+        status: booking.status, newDate, newTime, duration: booking.duration_minutes, todayChicago, adminOverride,
         blocked: Boolean(blockedResult.data?.length), dayBookings: dayResult.data || [],
         settings: { open: Math.max(360, toMin(m.business_hours_start || "06:00")), close: Math.min(1200, toMin(m.business_hours_end || "20:00")), latest: Math.min(1080, toMin(m.latest_start_time || "18:00")),
           buffer: parseInt(m.buffer_minutes || "30"), defaultDuration: parseInt(m.default_duration || "135"), capacity: Number(capacityResult.data) || 1 },
       });
       if (problem) return reply(409, { error: problem });
+
+      if (adminOverride) {
+        // Owner move: compare-and-set on the current slot; the owner needs no alert about their own change.
+        const { data: moved, error: moveError } = await db.from("bookings")
+          .update({ scheduled_date: newDate, scheduled_time: newTime.length === 5 ? `${newTime}:00` : newTime })
+          .eq("id", bookingId).eq("scheduled_date", booking.scheduled_date).eq("scheduled_time", booking.scheduled_time).select("id");
+        if (moveError) throw moveError;
+        if (!moved?.length) return reply(409, { error: "This appointment just changed. Please refresh and try again." });
+        return reply(200, { ok: true, scheduled_date: newDate, scheduled_time: newTime });
+      }
 
       // Capture fallback identity before saving; an identity lookup failure cannot mask a successful save.
       let customerName = booking.guest_name?.trim();

@@ -23,10 +23,14 @@ describe("booking hours", () => {
     }
     expect(canOverrideBookingHours(["admin"], "true")).toBe(false);
   });
-  it("owner outside-hours slots still honor capacity and buffer", () => {
-    const slots = generateTimeSlots(135, [{ scheduled_time: "21:00:00", duration_minutes: 135 }], { ...cfg, capacity: 1 }, { allowOutsideHours: true });
-    expect(slots).not.toContain("21:00");
-    expect(slots).not.toContain("23:30");
+  it("owner slots ignore capacity and buffer; customer slots still honor them", () => {
+    const taken = [{ scheduled_time: "09:00:00", duration_minutes: 135 }];
+    const owner = generateTimeSlots(135, taken, { ...cfg, capacity: 1 }, { allowOutsideHours: true });
+    expect(owner).toContain("09:00");
+    expect(owner).toHaveLength(48);
+    const customer = generateTimeSlots(135, taken, { ...cfg, capacity: 1 });
+    expect(customer).not.toContain("09:00");
+    expect(customer).not.toContain("11:30");
   });
   it("never starts before 6:00 AM", () => expect(generateTimeSlots(135, [], cfg)[0]).toMatch(/^6:00 AM|^06:00/));
   it("a 4-hour service cannot start after 4:00 PM (must finish by 8 PM)", () => {

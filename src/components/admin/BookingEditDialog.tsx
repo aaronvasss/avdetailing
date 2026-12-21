@@ -21,7 +21,7 @@ import { format, parseISO } from "date-fns";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { generateTimeSlots, getPackageDuration, PACKAGE_DURATIONS, formatDuration } from "@/lib/scheduling";
+import { generateTimeSlots, getPackageDuration, PACKAGE_DURATIONS, formatDuration, parseExactTime } from "@/lib/scheduling";
 import { toDbTime, formatTime12h, toDateString, parseDateString, addMinutesTo12h } from "@/lib/time-format";
 import { useSchedulingSettings } from "@/hooks/useSchedulingSettings";
 import { useWorkersList } from "@/hooks/useWorkersList";
@@ -1093,7 +1093,7 @@ export function BookingEditDialog({ booking, open, onOpenChange, onSave, isAdmin
                     <Calendar
                       mode="single"
                       selected={scheduledDate}
-                      disabled={(date) => isDateBlocked(date)}
+                      disabled={(date) => !isAdmin && isDateBlocked(date)}
                       onSelect={handleDateChange}
                       className="pointer-events-auto"
                     />
@@ -1115,6 +1115,22 @@ export function BookingEditDialog({ booking, open, onOpenChange, onSave, isAdmin
                     ))}
                   </SelectContent>
                 </Select>
+                {isAdmin && (
+                  <Input
+                    aria-label="Type an exact time"
+                    placeholder="Or type e.g. 7:15 AM"
+                    autoComplete="off"
+                    key={scheduledTime}
+                    defaultValue={scheduledTime ? formatTime12h(scheduledTime) : ""}
+                    onBlur={(e) => {
+                      const parsed = parseExactTime(e.target.value);
+                      if (!parsed) { if (e.target.value.trim()) toast.error("Enter a time like 7:15 AM or 10:45 PM."); return; }
+                      setAvailableSlots(prev => prev.includes(parsed) ? prev : [parsed, ...prev]);
+                      setScheduledTime(parsed);
+                    }}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
+                  />
+                )}
               </div>
             </div>
 
@@ -1124,7 +1140,7 @@ export function BookingEditDialog({ booking, open, onOpenChange, onSave, isAdmin
                 <span className="font-medium">Duration: {formatDuration(booking.duration_minutes || 120)}</span>
               </div>
               <p className="text-blue-600 dark:text-blue-400 mt-1">
-                Includes {schedulingConfig.bufferMinutes}-minute buffer between appointments. {isAdmin ? "Owner scheduling permits starts outside customer hours." : "Customer booking hours: 6:00 AM – 8:00 PM."}
+                Includes {schedulingConfig.bufferMinutes}-minute buffer between appointments. {isAdmin ? "Owner scheduling allows any date and time, including overlaps." : "Customer booking hours: 6:00 AM – 8:00 PM."}
               </p>
             </div>
 

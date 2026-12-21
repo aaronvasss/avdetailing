@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { bookingAmounts, packageVehicleTypes } from "../_shared/booking-pricing.ts";
-import { canOverrideBookingHours } from "../_shared/admin-booking-hours.ts";
+import { bookingScheduleProblem, canOverrideBookingHours, shouldSkipBookingNotifications } from "../_shared/admin-booking-hours.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -222,33 +222,27 @@ const handler = async (req: Request): Promise<Response> => {
           .in("key", ["business_hours_start", "business_hours_end", "buffer_minutes", "default_duration", "latest_start_time"]);
         const map: Record<string, string> = {};
         (settings || []).forEach((r: any) => { map[r.key] = r.value; });
-        const open = toMin(map.business_hours_start || "06:00");
-        const close = toMin(map.business_hours_end || "20:00");
-        const latest = toMin(map.latest_start_time || "18:00");
-        const buffer = parseInt(map.buffer_minutes || "30");
-        const defDur = parseInt(map.default_duration || "135");
-        const start = toMin(scheduled_time);
-        const dur = Math.min(Number(body.duration_minutes) || defDur, close - open);
-        const reject = (msg: string) => new Response(JSON.stringify({ error: msg }), {
-          status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-        if (!canOverrideHours && (start < open || start > latest || start + dur > close)) {
-          return reject("This time is outside our booking hours. Please choose another time.");
-        }
+        let blocked = false, capacity = 1, dayBookings: any[] = [];
         if (!isStaff) {
-        const { data: blocked } = await serviceClient.from("blocked_dates").select("id").eq("blocked_date", body.scheduled_date).limit(1);
-        if (blocked && blocked.length) return reject("This date is unavailable. Please choose another day.");
-        const { data: cap } = await serviceClient.rpc("get_booking_capacity");
-        const { data: dayBookings } = await serviceClient.from("bookings").select("scheduled_time, duration_minutes")
-          .eq("scheduled_date", body.scheduled_date).in("status", ["pending", "confirmed", "in_progress"]);
-        const end = start + dur + buffer;
-        const overlaps = (dayBookings || []).filter((b: any) => {
-          const bs = toMin(String(b.scheduled_time));
-          return start < bs + (b.duration_minutes || defDur) + buffer && end > bs;
-        }).length;
-        if (overlaps >= Math.max(1, Number(cap) || 1)) {
-          return reject("All of our technicians are booked at this time. Please choose a different time.");
+          const { data: blockedRows } = await serviceClient.from("blocked_dates").select("id").eq("blocked_date", body.scheduled_date).limit(1);
+          blocked = Boolean(blockedRows && blockedRows.length);
+          const { data: cap } = await serviceClient.rpc("get_booking_capacity");
+          capacity = Number(cap) || 1;
+          const { data: rows } = await serviceClient.from("bookings").select("scheduled_time, duration_minutes")
+            .eq("scheduled_date", body.scheduled_date).in("status", ["pending", "confirmed", "in_progress"]);
+          dayBookings = rows || [];
         }
+        const problem = bookingScheduleProblem({
+          canOverrideHours, isStaff, date: body.scheduled_date, time: scheduled_time,
+          duration: Number(body.duration_minutes) || null, now: new Date(), blocked, dayBookings,
+          settings: { open: toMin(map.business_hours_start || "06:00"), close: toMin(map.business_hours_end || "20:00"),
+            latest: toMin(map.latest_start_time || "18:00"), buffer: parseInt(map.buffer_minutes || "30"),
+            defaultDuration: parseInt(map.default_duration || "135"), capacity },
+        });
+        if (problem) {
+          return new Response(JSON.stringify({ error: problem }), {
+            status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
         }
       }
     }
@@ -558,7 +552,8 @@ const handler = async (req: Request): Promise<Response> => {
     // Customer-facing booking creation must return immediately after the booking is saved;
     // worker/admin/customer notifications run in the background so slow email/SMS providers
     // cannot trap the browser on the booking spinner or cause a false booking failure toast.
-    if (!body.skip_notifications) {
+    // The server decides: only an internal record whose start (Central Time) has already passed is silent.
+    if (!shouldSkipBookingNotifications(Boolean(isCallerStaff), body.scheduled_date, scheduled_time, new Date())) {
       const backgroundNotifications = (async () => {
         // Notify workers about new booking
         try {

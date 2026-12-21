@@ -53,7 +53,8 @@ export function AppointmentsCalendarView({
 }: AppointmentsCalendarViewProps) {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [viewMode, setViewMode] = useState<ViewMode>("month");
-  const visibleBookingLimit = viewMode === "week" ? 5 : 2;
+  // Week view lists every appointment of the day (overlaps included); month view links to it.
+  const visibleBookingLimit = viewMode === "week" ? Number.POSITIVE_INFINITY : 2;
 
   // Group bookings by date
   const bookingsByDate = useMemo(() => {
@@ -179,9 +180,13 @@ export function AppointmentsCalendarView({
             );
           })}
           {dayBookings.length > visibleBookingLimit && (
-            <span className="text-xs text-muted-foreground px-2">
-              +{dayBookings.length - visibleBookingLimit} more
-            </span>
+            <button
+              type="button"
+              className="text-xs text-primary underline-offset-2 hover:underline px-2 text-left"
+              onClick={() => { setCurrentDate(day); setViewMode("week"); }}
+            >
+              +{dayBookings.length - visibleBookingLimit} more — view all
+            </button>
           )}
         </div>
       </div>

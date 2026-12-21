@@ -174,16 +174,20 @@ export function generateTimeSlots(
   const buffer = config?.bufferMinutes ?? BUFFER_MINUTES;
   const defaultDur = config?.defaultDuration ?? DEFAULT_DURATION;
   
+  // Owner scheduling (allowOutsideHours) is unrestricted: every start of the day,
+  // including past times today and times that overlap other appointments.
+  const unrestricted = options?.allowOutsideHours === true;
+
   // Hide past times when generating slots for the current business day
   const minMinutes =
-    options?.dateStr && isBusinessToday(options.dateStr) ? businessNowMinutes() : -1;
+    !unrestricted && options?.dateStr && isBusinessToday(options.dateStr) ? businessNowMinutes() : -1;
 
   for (let minutes = workStart; minutes <= workEnd; minutes += interval) {
     if (!options?.allowOutsideHours && !isSlotValid(minutes, serviceDuration, config)) continue;
     if (minutes < minMinutes) continue;
     
     const capacity = Math.max(1, config?.capacity ?? 1);
-    const isAvailable =
+    const isAvailable = unrestricted ||
       countOverlaps(minutes, minutes + serviceDuration + buffer, existingBookings, buffer, defaultDur) < capacity;
 
     if (isAvailable) {
@@ -193,6 +197,34 @@ export function generateTimeSlots(
   }
   
   return slots;
+}
+
+/**
+ * How many other appointments a start time overlaps (duration only, no buffer).
+ * Used for the owner's non-blocking "Overlaps with N other appointments" notice.
+ */
+export function countOverlappingAppointments(
+  time: string,
+  serviceDuration: number,
+  existingBookings: Array<{ scheduled_time: string; duration_minutes: number | null; id?: string }>,
+  config?: SchedulingConfig,
+  excludeBookingId?: string,
+): number {
+  const start = parseTimeToMinutes(time);
+  if (start === null) return 0;
+  const defaultDur = config?.defaultDuration ?? DEFAULT_DURATION;
+  return countOverlaps(start, start + serviceDuration, existingBookings, 0, defaultDur, excludeBookingId);
+}
+
+/** Parse an owner-typed time such as "7:15 AM", "10:45 pm" or "22:45" into "HH:MM"; null when invalid. */
+export function parseExactTime(input: string): string | null {
+  const value = String(input || "").trim().replace(/^(\d{1,2})\s*([AaPp])\.?[Mm]\.?$/, "$1:00 $2m");
+  const strict = /^(\d{1,2}):(\d{2})\s*([AaPp]\.?[Mm]\.?)?$/.exec(value);
+  if (!strict) return null;
+  const hour = Number(strict[1]);
+  if (strict[3] ? hour < 1 || hour > 12 : hour > 23) return null;
+  const minutes = parseTimeToMinutes(value);
+  return minutes === null || minutes < 0 || minutes > 1439 ? null : minutesToDbTime(minutes);
 }
 
 /**

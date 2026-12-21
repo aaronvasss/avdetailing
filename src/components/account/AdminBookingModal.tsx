@@ -11,7 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { Loader2, CalendarIcon, Plus, Search, User, X, Save, Trash2 } from "lucide-react";
+import { Loader2, CalendarIcon, Plus, Search, User, X, Save, Trash2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
@@ -20,10 +20,10 @@ import { useWorkersList } from "@/hooks/useWorkersList";
 import { resolveAssignedWorkerUserId } from "@/lib/workerAssignments";
 import { fetchClientVehicles, findOrCreateClientVehicle, describeVehicle, type CustomerVehicle } from "@/lib/customerVehicles";
 import { Car, CheckCircle2, Clock } from "lucide-react";
-import { generateTimeSlots, getPackageDuration, formatDuration, DEFAULT_DURATION } from "@/lib/scheduling";
+import { generateTimeSlots, getPackageDuration, formatDuration, DEFAULT_DURATION, countOverlappingAppointments, parseExactTime } from "@/lib/scheduling";
 import { useSchedulingSettings } from "@/hooks/useSchedulingSettings";
 import { useAdminCheck } from "@/hooks/useAdminCheck";
-import { toDbTime, formatTime12h, toDateString, addMinutesTo12h, groupSlotsByPeriod, parseDateString } from "@/lib/time-format";
+import { toDbTime, formatTime12h, toDateString, addMinutesTo12h, groupSlotsByPeriod, parseDateString, businessAppointmentInstant } from "@/lib/time-format";
 import { fetchRecentCustomerBookings, type PastBooking } from "@/lib/recentBookings";
 import { RecentAppointmentsPanel } from "@/components/account/RecentAppointmentsPanel";
 
@@ -196,6 +196,9 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
   // Scheduling (shared business hours / buffer / blocked dates / conflicts)
   const { config: schedulingConfig, isDateBlocked } = useSchedulingSettings();
   const [availableSlots, setAvailableSlots] = useState<string[]>([]);
+  const [dayBookings, setDayBookings] = useState<Array<{ id: string; scheduled_time: string; duration_minutes: number | null }>>([]);
+  const [exactTimeText, setExactTimeText] = useState("");
+  const [exactTimeInvalid, setExactTimeInvalid] = useState(false);
   const [loadingSlots, setLoadingSlots] = useState(false);
 
   const defaultForm = {
@@ -611,10 +614,12 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
     return schedulingConfig.defaultDuration ?? DEFAULT_DURATION;
   }, [pricingMode, selectedPackageId, schedulingConfig.defaultDuration]);
 
-  // Only owners can select outside-hours starts; keep buffer/capacity/date rules.
+  // Owners (admin role, re-verified by the server) see every start of the day with no
+  // hours, overlap or past-time filtering; other staff keep the normal rules.
   useEffect(() => {
     if (!open || !form.scheduledDate) {
       setAvailableSlots([]);
+      setDayBookings([]);
       return;
     }
     let cancelled = false;
@@ -628,11 +633,13 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
           .eq("scheduled_date", dateStr)
           .in("status", ["pending", "confirmed", "in_progress"]);
         if (cancelled) return;
+        setDayBookings(existing || []);
         setAvailableSlots(
           generateTimeSlots(serviceDurationMinutes, existing || [], schedulingConfig, { dateStr, allowOutsideHours: isAdmin })
         );
       } catch (err) {
         if (!cancelled) {
+          setDayBookings([]);
           setAvailableSlots(
             generateTimeSlots(serviceDurationMinutes, [], schedulingConfig, { dateStr, allowOutsideHours: isAdmin })
           );
@@ -652,6 +659,26 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
     if (form.scheduledTime && !slots.includes(form.scheduledTime)) slots.unshift(form.scheduledTime);
     return groupSlotsByPeriod(slots);
   }, [availableSlots, form.scheduledTime]);
+
+  const overlapCount = useMemo(
+    () => form.scheduledTime ? countOverlappingAppointments(form.scheduledTime, serviceDurationMinutes, dayBookings, schedulingConfig) : 0,
+    [form.scheduledTime, serviceDurationMinutes, dayBookings, schedulingConfig],
+  );
+
+  // Keep the typed-time box in step with the dropdown / restored drafts.
+  useEffect(() => {
+    setExactTimeText(form.scheduledTime ? formatTime12h(form.scheduledTime) : "");
+    setExactTimeInvalid(false);
+  }, [form.scheduledTime]);
+
+  const applyExactTime = (text: string) => {
+    if (!text.trim()) { setExactTimeInvalid(false); return; }
+    const parsed = parseExactTime(text);
+    if (!parsed) { setExactTimeInvalid(true); return; }
+    setExactTimeInvalid(false);
+    handleChange("scheduledTime", parsed);
+    setExactTimeText(formatTime12h(parsed));
+  };
 
   // Required-field map used for the review summary + scroll-to-incomplete
   const requiredIssues = useMemo(() => {
@@ -689,6 +716,9 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
     try {
       const selectedAddOnDetails = addOnsList.filter(a => selectedAddOns.includes(a.id));
       const isPastDate = form.scheduledDate ? isBefore(startOfDay(form.scheduledDate), startOfDay(new Date())) : false;
+      // Historical record = the start (Central Time) has already passed; the server re-checks this.
+      let startAlreadyPassed = isPastDate;
+      try { startAlreadyPassed = businessAppointmentInstant(toDateString(scheduledDate), scheduledTime).getTime() < Date.now(); } catch { /* keep date-based value */ }
       const resolvedAssignedWorkerId = resolveAssignedWorkerUserId(assignedWorkerId, workers);
 
       const tipAmountNum = form.tipAmount ? parseFloat(form.tipAmount) : null;
@@ -732,7 +762,7 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
           package_stripe_price_id: pricingMode === "package" && !isSpecialty && !isMembership && form.vehicleType
             ? (packageRows.find(r => r.slug === selectedPackageId && r.vehicle_type === form.vehicleType)?.stripe_price_id || null)
             : null,
-          skip_notifications: isPastDate,
+          skip_notifications: startAlreadyPassed,
           custom_service_description: form.serviceType === "custom" ? (form.customServiceDescription || null) : null,
           // Boat-specific fields
           boat_type: isBoat ? (form.boatType || null) : null,
@@ -1149,13 +1179,18 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
                       {form.scheduledDate && isBefore(startOfDay(form.scheduledDate), startOfDay(new Date())) && (
                         <Badge variant="outline" className="ml-auto text-xs text-muted-foreground border-muted-foreground/30">Past Date</Badge>
                       )}
+                      {form.scheduledDate && isDateBlocked(form.scheduledDate) && (
+                        <Badge variant="outline" className="ml-auto text-xs text-destructive border-destructive/40">Blocked date</Badge>
+                      )}
                     </Button>
                   </PopoverTrigger>
                   <PopoverContent className="w-auto p-0" align="start">
                     <Calendar
                       mode="single"
                       selected={form.scheduledDate}
-                      disabled={(date) => isDateBlocked(date)}
+                      disabled={(date) => !isAdmin && isDateBlocked(date)}
+                      modifiers={{ blocked: (date) => isDateBlocked(date) }}
+                      modifiersClassNames={{ blocked: "text-destructive underline decoration-dotted" }}
                       onSelect={(date) => {
                         setForm(prev => ({ ...prev, scheduledDate: date }));
                         setCalendarOpen(false);
@@ -1185,11 +1220,36 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
                     ))}
                   </SelectContent>
                 </Select>
+                {isAdmin && (
+                  <div className="mt-2">
+                    <Label htmlFor="admin-booking-exact-time" className="text-xs text-muted-foreground">Or type an exact time</Label>
+                    <Input
+                      id="admin-booking-exact-time"
+                      value={exactTimeText}
+                      placeholder="e.g. 7:15 AM or 10:45 PM"
+                      autoComplete="off"
+                      aria-invalid={exactTimeInvalid}
+                      className={cn("h-11", exactTimeInvalid && "border-destructive")}
+                      onChange={e => { setExactTimeText(e.target.value); setExactTimeInvalid(false); }}
+                      onBlur={e => applyExactTime(e.target.value)}
+                      onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); applyExactTime(e.currentTarget.value); } }}
+                    />
+                    {exactTimeInvalid && (
+                      <p className="text-xs text-destructive mt-1">Enter a time like 7:15 AM or 10:45 PM.</p>
+                    )}
+                  </div>
+                )}
                 {form.scheduledTime && (
                   <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
                     <Clock className="h-3 w-3" />
                     {formatDuration(serviceDurationMinutes)} · ends around{" "}
                     {addMinutesTo12h(form.scheduledTime, serviceDurationMinutes)}
+                  </p>
+                )}
+                {form.scheduledTime && overlapCount > 0 && (
+                  <p role="status" className="text-xs text-amber-500 mt-1 flex items-center gap-1">
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    Overlaps with {overlapCount} other appointment{overlapCount > 1 ? "s" : ""}. You can still book.
                   </p>
                 )}
               </div>

@@ -327,19 +327,32 @@ export function AdminCalendarView({ isAdmin }: AdminCalendarViewProps) {
 
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
 
+  // Half-hour rows. Starts at business hours and widens to include any owner-booked
+  // early-morning or late-night appointment in view, so nothing is hidden.
   const timeSlots = useMemo(() => {
-    const slots = [];
-    // Use working hours from scheduling config (6:30 AM to 7:30 PM)
-    const startHour = WORKING_HOURS.START_HOUR;
-    const endHour = WORKING_HOURS.END_HOUR;
-    for (let hour = startHour; hour <= endHour; hour++) {
-      slots.push(`${hour.toString().padStart(2, '0')}:00`);
-      if (hour < endHour) {
-        slots.push(`${hour.toString().padStart(2, '0')}:30`);
-      }
+    let first = WORKING_HOURS.START_HOUR * 60;
+    let last = WORKING_HOURS.END_HOUR * 60;
+    const days = viewMode === "day" ? [currentDate] : viewMode === "week" ? weekDays : [];
+    for (const booking of filteredBookings) {
+      if (!days.some(d => isSameDay(new Date(booking.scheduled_date), d))) continue;
+      const [h, m] = booking.scheduled_time.split(":").map(Number);
+      const row = h * 60 + (m >= 30 ? 30 : 0);
+      first = Math.min(first, row);
+      last = Math.max(last, row);
+    }
+    const slots: string[] = [];
+    for (let t = first; t <= last; t += 30) {
+      slots.push(`${String(Math.floor(t / 60)).padStart(2, "0")}:${t % 60 === 0 ? "00" : "30"}`);
     }
     return slots;
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredBookings, viewMode, currentDate.getTime(), weekStart.getTime()]);
+
+  /** Each appointment appears once, in the half-hour row it starts in. */
+  const startsInRow = (bookingTime: string, row: string) => {
+    const [h, m] = bookingTime.split(":").map(Number);
+    return `${String(h).padStart(2, "0")}:${m >= 30 ? "30" : "00"}` === row;
+  };
 
   const getBookingPosition = (time: string) => {
     const [hours, minutes] = time.split(':').map(Number);
@@ -643,22 +656,20 @@ export function AdminCalendarView({ isAdmin }: AdminCalendarViewProps) {
               {/* Time Grid */}
               <div className="relative">
                 {timeSlots.map((time, idx) => (
-                  <div key={time} className="grid grid-cols-8 border-b last:border-b-0 h-16">
+                  <div key={time} className="grid grid-cols-8 border-b last:border-b-0 min-h-16">
                     <div className="p-2 text-xs text-muted-foreground border-r flex items-start justify-center">
                       {time}
                     </div>
                     {weekDays.map((day, dayIdx) => {
-                      const dayBookings = getBookingsForDay(day).filter(b => {
-                        const bookingHour = parseInt(b.scheduled_time.split(':')[0]);
-                        const slotHour = parseInt(time.split(':')[0]);
-                        return bookingHour === slotHour;
-                      });
+                      const dayBookings = getBookingsForDay(day)
+                        .filter(b => startsInRow(b.scheduled_time, time))
+                        .sort((x, y) => x.scheduled_time.localeCompare(y.scheduled_time));
 
                       return (
                         <div 
                           key={dayIdx} 
                           className={cn(
-                            "p-1 border-r last:border-r-0 relative",
+                            "p-1 border-r last:border-r-0 relative flex gap-1 items-start min-w-0",
                             isToday(day) && "bg-primary/5"
                           )}
                         >
@@ -668,7 +679,7 @@ export function AdminCalendarView({ isAdmin }: AdminCalendarViewProps) {
                             const bufferHeight = 4; // Fixed small indicator for buffer
                             
                             return (
-                              <div key={booking.id} className="mb-1">
+                              <div key={booking.id} className="mb-1 flex-1 min-w-0">
                                 <button
                                   onClick={() => setSelectedBooking(booking)}
                                   className={cn(
@@ -708,18 +719,16 @@ export function AdminCalendarView({ isAdmin }: AdminCalendarViewProps) {
             /* Day View */
             <div className="divide-y">
               {timeSlots.map((time) => {
-                const hourBookings = getBookingsForDay(currentDate).filter(b => {
-                  const bookingHour = parseInt(b.scheduled_time.split(':')[0]);
-                  const slotHour = parseInt(time.split(':')[0]);
-                  return bookingHour === slotHour;
-                });
+                const hourBookings = getBookingsForDay(currentDate)
+                  .filter(b => startsInRow(b.scheduled_time, time))
+                  .sort((x, y) => x.scheduled_time.localeCompare(y.scheduled_time));
 
                 return (
                   <div key={time} className="flex min-h-[80px]">
                     <div className="w-20 p-3 text-sm text-muted-foreground border-r flex-shrink-0">
                       {time}
                     </div>
-                    <div className="flex-1 p-2 space-y-2">
+                    <div className={cn("flex-1 p-2 grid gap-2 items-start min-w-0", hourBookings.length === 2 && "sm:grid-cols-2", hourBookings.length > 2 && "sm:grid-cols-2 lg:grid-cols-3")}>
                       {hourBookings.map((booking) => {
                         const duration = PACKAGE_DURATIONS[booking.services?.slug || ""] || 120;
                         return (

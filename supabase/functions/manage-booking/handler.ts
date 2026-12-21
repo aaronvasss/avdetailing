@@ -1,7 +1,7 @@
 import { appointmentLinkValid } from "../_shared/appointment-links.ts";
 import { rescheduleProblem } from "../_shared/reschedule-rules.ts";
 
-export function createManageHandler(deps: { db: any; cors: Record<string, string>; now: () => Date; authenticate: (header: string) => Promise<string | null> }) {
+export function createManageHandler(deps: { db: any; cors: Record<string, string>; now: () => Date; authenticate: (header: string) => Promise<string | null>; isAdmin?: (userId: string) => Promise<boolean> }) {
   const reply = (status: number, data: unknown) => new Response(JSON.stringify(data), { status, headers: { ...deps.cors, "Content-Type": "application/json", "Cache-Control": "no-store" } });
   return async (req: Request) => {
     if (req.method === "OPTIONS") return new Response("ok", { headers: deps.cors });
@@ -20,7 +20,9 @@ export function createManageHandler(deps: { db: any; cors: Record<string, string
       const linkVerified = booking && appointmentLinkValid(booking, token, deps.now());
       const header = req.headers.get("Authorization");
       const uid = !linkVerified && header?.startsWith("Bearer ") ? await deps.authenticate(header) : null;
-      if (!booking || (!linkVerified && (!uid || uid !== booking.user_id))) return reply(401, { error: "This appointment link is invalid or expired. Use your latest email, sign in to your account, or contact us." });
+      // Role comes from user_roles for the authenticated caller, never from the request body.
+      const adminOverride = Boolean(uid && deps.isAdmin && await deps.isAdmin(uid));
+      if (!booking || (!linkVerified && (!uid || (uid !== booking.user_id && !adminOverride)))) return reply(401, { error: "This appointment link is invalid or expired. Use your latest email, sign in to your account, or contact us." });
       if (action === "get") {
         const { manage_token: _secret, user_id: _owner, ...safeBooking } = booking;
         return reply(200, { booking: safeBooking });
@@ -38,9 +40,9 @@ export function createManageHandler(deps: { db: any; cors: Record<string, string
       const config = { open: Math.max(360, minutes(values.business_hours_start || "06:00")), close: Math.min(1200, minutes(values.business_hours_end || "20:00")), latest: Math.min(1080, minutes(values.latest_start_time || "18:00")), buffer: Number(values.buffer_minutes || 30), defaultDuration: Number(values.default_duration || 135), capacity: Number(capacity.data) || 1 };
       const todayChicago = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(deps.now());
       const slots: string[] = [];
-      for (let start = config.open; start <= config.latest; start += 30) {
+      for (let start = adminOverride ? 0 : config.open; start <= (adminOverride ? 1410 : config.latest); start += 30) {
         const time = `${String(Math.floor(start / 60)).padStart(2, "0")}:${String(start % 60).padStart(2, "0")}`;
-        if (!rescheduleProblem({ status: booking.status, newDate: date, newTime: time, todayChicago, duration: booking.duration_minutes, blocked: Boolean(blocked.data?.length), settings: config, dayBookings: bookings.data || [] })) slots.push(time);
+        if (!rescheduleProblem({ status: booking.status, newDate: date, newTime: time, todayChicago, duration: booking.duration_minutes, blocked: Boolean(blocked.data?.length), settings: config, dayBookings: bookings.data || [], adminOverride })) slots.push(time);
       }
       return reply(200, { slots });
     } catch { return reply(503, { error: "We couldn't load your appointment or availability. Please retry or contact us." }); }
