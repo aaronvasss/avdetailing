@@ -261,4 +261,5 @@
 
 ## Job costs for profit (2026-12-21)
 - [x] Admin-only cost tables, product cost fields (Services), travel cost (Business Settings), extra expense/miles (booking edit), shared jobProfit helper + tests. 860 tests pass; mocked preview check passed.
-- [ ] Profit page: later step. Note bookings do not record the chosen package or reliable job time (see owner report).
+- [x] Profit page (Money > Profit): periods, cards, four breakdowns, 2027 goal, data health, CSV. 879 tests pass; mocked preview check at 1280/390 passed; no signed-in admin click-through.
+- [ ] Owner data clean-up before the numbers mean much: mark completed jobs paid, set product and travel costs, have workers log job time.

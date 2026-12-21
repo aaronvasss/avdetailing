@@ -49,6 +49,7 @@ vi.mock("@/components/account/AccountAnalyticsTab", () => ({ AccountAnalyticsTab
 vi.mock("@/components/admin/AdminTeamChatTab", () => ({ AdminTeamChatTab: stub("team-chat") }));
 vi.mock("@/components/admin/AdminPayrollTab", () => ({ AdminPayrollTab: stub("payroll") }));
 vi.mock("@/components/admin/AdminTeamTrackingTab", () => ({ AdminTeamTrackingTab: stub("team-tracking") }));
+vi.mock("@/components/admin/AdminProfitTab", () => ({ AdminProfitTab: stub("profit") }));
 vi.mock("@/components/admin/AdminErrorLogsTab", () => ({ AdminErrorLogsTab: stub("error-logs") }));
 
 function Location() { const l = useLocation(); return <output data-testid="location">{l.pathname + l.search}</output>; }
@@ -74,7 +75,7 @@ describe("single admin area", () => {
       ["Jobs", ["Appointments", "Appointment List", "Bookings", "Quotes"]],
       ["Customers", ["Clients", "Memberships", "Messages", "Reminders"]],
       ["Team", ["Team & Payroll", "Team Tracking", "Team Chat"]],
-      ["Money", ["Analytics", "Analytics Summary"]],
+      ["Money", ["Analytics", "Analytics Summary", "Profit"]],
       ["Settings", ["Services", "Notifications", "Business Settings", "Advanced"]],
     ]);
     expect(OLD_ACCOUNT_DASHBOARD_TABS.every((old) => ADMIN_TABS.some((t) => t.id === LEGACY_ACCOUNT_ADMIN_TABS[old]))).toBe(true);
@@ -129,6 +130,20 @@ describe("admin area access", () => {
     expect(screen.queryByTestId("screen")).not.toBeInTheDocument();
   });
 
+  it("opens Profit for an admin and lists it under Money", async () => {
+    renderApp("/admin?tab=profit");
+    await waitFor(() => expect(screen.getByTestId("screen")).toHaveTextContent(/^profit$/));
+    expect(screen.getByRole("button", { name: "Profit" })).toBeInTheDocument();
+  });
+
+  it.each(["customer", "staff", "manager"])("never shows the Profit tab to a signed-in %s", async (role) => {
+    mocks.auth = signedIn(role);
+    renderApp("/admin?tab=profit");
+    await waitFor(() => expect(screen.getByText("Denied")).toBeInTheDocument());
+    expect(screen.queryByTestId("screen")).not.toBeInTheDocument();
+    expect(visibleAdminTabs(false).some((t) => t.id === "profit")).toBe(false);
+  });
+
   it("sends a signed-out visitor to sign in", async () => {
     mocks.auth = { ...signedIn("customer"), user: null };
     renderApp("/admin");
@@ -139,7 +154,7 @@ describe("admin area access", () => {
     const staff = visibleAdminTabs(false).map((t) => t.id);
     expect(staff.sort()).toEqual(["overview", "calendar", "bookings", "appointments", "clients", "quotes", "notifications", "messages", "reminders"].sort());
     expect(adminMenuSections(false).map(g => g.section)).toEqual(["Today", "Jobs", "Customers", "Settings"]);
-    for (const tab of ["payroll", "team-tracking", "team-chat", "error-logs", "settings", "memberships"]) {
+    for (const tab of ["payroll", "team-tracking", "team-chat", "error-logs", "settings", "memberships", "profit"]) {
       expect(adminTabFromParam(tab, false)).toBeNull();
       expect(adminTabFromParam(tab, true)).toBe(tab);
     }

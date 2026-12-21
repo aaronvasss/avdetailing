@@ -40,6 +40,7 @@ const AccountAnalyticsTab = lazy(() => import("@/components/account/AccountAnaly
 const AdminTeamChatTab = lazy(() => import("@/components/admin/AdminTeamChatTab").then((m) => ({ default: m.AdminTeamChatTab })));
 const AdminTeamTrackingTab = lazy(() => import("@/components/admin/AdminTeamTrackingTab").then((m) => ({ default: m.AdminTeamTrackingTab })));
 const AdminPayrollTab = lazy(() => import("@/components/admin/AdminPayrollTab").then((m) => ({ default: m.AdminPayrollTab })));
+const AdminProfitTab = lazy(() => import("@/components/admin/AdminProfitTab").then((m) => ({ default: m.AdminProfitTab })));
 const AdminErrorLogsTab = lazy(() => import("@/components/admin/AdminErrorLogsTab").then((m) => ({ default: m.AdminErrorLogsTab })));
 
 interface BookingDetails {
@@ -264,6 +265,8 @@ export default function AdminPage() {
         return isAdmin ? <AdminPayrollTab /> : null;
       case "team-tracking":
         return isAdmin ? <AdminTeamTrackingTab /> : null;
+      case "profit":
+        return isAdmin ? <AdminProfitTab onNavigateTab={setCurrentTab} /> : null;
       case "error-logs":
         return isAdmin ? <AdminErrorLogsTab /> : null;
       default:
