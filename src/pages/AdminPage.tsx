@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { useRoleCheck } from "@/hooks/useRoleCheck";
@@ -32,6 +32,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SEOHead } from "@/components/seo/SEOHead";
 import { formatTime12h, parseDateString } from "@/lib/time-format";
 import { signInReturnUrl } from "@/lib/auth-return";
+import { ADMIN_TABS, DEFAULT_ADMIN_TAB, adminTabFromParam } from "@/lib/admin-tabs";
+
+// Screens moved from the former account-page admin dashboard; loaded only when opened.
+const AppointmentsTab = lazy(() => import("@/components/account/AppointmentsTab").then((m) => ({ default: m.AppointmentsTab })));
+const AccountAnalyticsTab = lazy(() => import("@/components/account/AccountAnalyticsTab").then((m) => ({ default: m.AccountAnalyticsTab })));
+const AdminTeamChatTab = lazy(() => import("@/components/admin/AdminTeamChatTab").then((m) => ({ default: m.AdminTeamChatTab })));
+const AdminTeamTrackingTab = lazy(() => import("@/components/admin/AdminTeamTrackingTab").then((m) => ({ default: m.AdminTeamTrackingTab })));
+const AdminPayrollTab = lazy(() => import("@/components/admin/AdminPayrollTab").then((m) => ({ default: m.AdminPayrollTab })));
+const AdminErrorLogsTab = lazy(() => import("@/components/admin/AdminErrorLogsTab").then((m) => ({ default: m.AdminErrorLogsTab })));
 
 interface BookingDetails {
   id: string;
@@ -54,10 +63,19 @@ interface BookingDetails {
 export default function AdminPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const linkedBookingId = searchParams.get("booking");
   const { isAdmin, isStaff, isLoading, user, role } = useRoleCheck();
-  const [currentTab, setCurrentTab] = useState("overview");
+  const [currentTab, setCurrentTabState] = useState(DEFAULT_ADMIN_TAB);
+  // Keep the open tab in the address so old links, reloads and Back land on the same screen.
+  const setCurrentTab = (tab: string) => {
+    setCurrentTabState(tab);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("tab", tab);
+      return next;
+    }, { replace: true });
+  };
   const [newBookingOpen, setNewBookingOpen] = useState(false);
   const [bookingRefreshKey, setBookingRefreshKey] = useState(0);
   const [selectedBooking, setSelectedBooking] = useState<BookingDetails | null>(null);
@@ -79,7 +97,7 @@ export default function AdminPage() {
     setLinkedBookingUnavailable(false);
     setSelectedBooking(null);
     setBookingPhotos([]);
-    setCurrentTab("appointments");
+    setCurrentTabState("appointments");
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(linkedBookingId)) {
       setLinkedBookingUnavailable(true);
       return;
@@ -99,9 +117,12 @@ export default function AdminPage() {
   }, [isLoading, user, isStaff, linkedBookingId]);
 
   useEffect(() => {
-    if (searchParams.get("tab") === "appointments") setCurrentTab("appointments");
+    if (!isLoading) {
+      const requested = adminTabFromParam(searchParams.get("tab"), isAdmin);
+      if (requested) setCurrentTabState(requested);
+    }
     if (!linkedBookingId) setLinkedBookingUnavailable(false);
-  }, [searchParams, linkedBookingId]);
+  }, [searchParams, linkedBookingId, isLoading, isAdmin]);
 
   const getCustomerName = (booking: BookingDetails) => {
     return booking.guest_name || booking.profiles?.full_name || "Unknown";
@@ -230,31 +251,26 @@ export default function AdminPage() {
         return isAdmin ? <AdminDataAuditTab /> : null;
       case "settings":
         return isAdmin ? <AdminSettingsTab /> : null;
+      case "booking-calendar":
+        return isAdmin ? <AppointmentsTab userId={user?.id} isAdmin onAdminBook={() => setNewBookingOpen(true)} defaultView="calendar" /> : null;
+      case "appointment-list":
+        return isAdmin ? <AppointmentsTab userId={user?.id} isAdmin onAdminBook={() => setNewBookingOpen(true)} defaultView="list" /> : null;
+      case "analytics-summary":
+        return isAdmin ? <AccountAnalyticsTab /> : null;
+      case "team-chat":
+        return isAdmin ? <AdminTeamChatTab /> : null;
+      case "payroll":
+        return isAdmin ? <AdminPayrollTab /> : null;
+      case "team-tracking":
+        return isAdmin ? <AdminTeamTrackingTab /> : null;
+      case "error-logs":
+        return isAdmin ? <AdminErrorLogsTab /> : null;
       default:
         return null;
     }
   };
 
-  const getTabTitle = () => {
-    switch (currentTab) {
-      case "overview": return "Dashboard Overview";
-      case "calendar": return "Calendar View";
-      case "bookings": return "Manage Bookings";
-      case "appointments": return "Appointments";
-      case "clients": return "Client CRM";
-      case "memberships": return "Membership Management";
-      case "quotes": return "Quote Requests";
-      case "notifications": return "Notifications Center";
-      case "services": return "Service & Pricing Control";
-      case "analytics": return "Revenue Analytics";
-      case "messages": return "Customer Messages";
-      case "reminders": return "Appointment Reminders";
-      case "sms-debug": return "SMS Debug Tools";
-      case "data-audit": return "Data Audit";
-      case "settings": return "Business Settings";
-      default: return "Admin Dashboard";
-    }
-  };
+  const activeTab = ADMIN_TABS.find((tab) => tab.id === currentTab);
 
   return (
     <>
@@ -273,30 +289,18 @@ export default function AdminPage() {
         }
       >
         <div className="mb-6">
-          <h1 className="text-2xl font-bold">{getTabTitle()}</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            {currentTab === "overview" && "Quick overview of today's schedule and key metrics"}
-            {currentTab === "calendar" && "Visual calendar with week and day views"}
-            {currentTab === "bookings" && "View and manage all customer bookings"}
-            {currentTab === "appointments" && "View all appointments with calendar export options"}
-            {currentTab === "clients" && "Full client CRM with contact info, vehicles, booking history, and notes"}
-            {currentTab === "memberships" && "Manage subscriptions, pause/cancel memberships, view renewals"}
-            {currentTab === "quotes" && "Boat, RV, and Aircraft quote requests with manual pricing"}
-            {currentTab === "notifications" && "Smart alerts for jobs, payments, quotes, and revenue"}
-            {currentTab === "services" && "Edit service prices, durations, and enable/disable services"}
-            {currentTab === "analytics" && "Revenue trends, service popularity, and performance metrics"}
-            {currentTab === "messages" && "View and respond to customer SMS messages"}
-            {currentTab === "reminders" && "Send appointment reminders to customers"}
-            {currentTab === "sms-debug" && "Test and debug SMS functionality"}
-            {currentTab === "data-audit" && "Cross-check contacts against client records for missing addresses or phone numbers"}
-            {currentTab === "settings" && "Manage phone numbers, emails, and business configuration"}
-          </p>
+          <h1 className="text-2xl font-bold">{activeTab?.title ?? "Admin Dashboard"}</h1>
+          <p className="text-sm text-muted-foreground mt-1">{activeTab?.description}</p>
         </div>
         {linkedBookingUnavailable && <div role="alert" className="mb-6 border border-border rounded-md p-4 space-y-2">
           <p>This appointment is unavailable or could not be loaded. You can find other appointments in the admin list.</p>
           <Button variant="outline" onClick={() => navigate("/admin?tab=appointments", { replace: true })}>Open appointment list</Button>
         </div>}
-        <div key={bookingRefreshKey}>{renderTab()}</div>
+        <div key={bookingRefreshKey}>
+          <Suspense fallback={<div className="flex items-center justify-center py-24 text-muted-foreground"><Loader2 className="h-6 w-6 animate-spin" /></div>}>
+            {renderTab()}
+          </Suspense>
+        </div>
       </AdminLayout>
 
       <AdminBookingModal

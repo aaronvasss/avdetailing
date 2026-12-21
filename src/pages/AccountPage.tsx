@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { Layout } from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
@@ -17,7 +17,7 @@ import { AppointmentsTab } from "@/components/account/AppointmentsTab";
 import { MembershipsTab } from "@/components/account/MembershipsTab";
 import { ReferralTab } from "@/components/account/ReferralTab";
 import PaymentsTab from "@/components/account/PaymentsTab";
-import AdminDashboard from "@/components/admin/AdminDashboard";
+import { adminUrlForAccountSearch } from "@/lib/admin-tabs";
 import { SEOHead } from "@/components/seo/SEOHead";
 import { PrepChecklist } from "@/components/account/PrepChecklist";
 import { AccountActivity } from "@/components/account/AccountActivity";
@@ -106,6 +106,12 @@ export default function AccountPage() {
     navigate("/");
   };
 
+  // Admins use the single admin area at /admin; old /account?tab=… admin links open the matching tab there.
+  // "My Account" (?view=client) still shows the customer view.
+  if (!authLoading && user && isAdmin && new URLSearchParams(window.location.search).get("view") !== "client") {
+    return <Navigate to={adminUrlForAccountSearch(window.location.search)} replace />;
+  }
+
   if (authLoading || profileLoading) {
     return (
       <div className="min-h-screen bg-background" role="status" aria-label="Loading your account">
@@ -139,11 +145,6 @@ export default function AccountPage() {
     );
   }
 
-
-  // Admin gets the full dashboard layout
-  if (isAdmin && new URLSearchParams(window.location.search).get('view')!=='client') {
-    return <AdminDashboard user={user} profileName={profileName} />;
-  }
 
   // Regular customer view (portal shell; same data components as before)
   const firstName = displayFirstName(profileName, user?.email);
@@ -225,7 +226,7 @@ export default function AccountPage() {
         email={user?.email ?? ""}
         initials={initials}
         isAdmin={isAdmin}
-        onBackToAdmin={() => navigate("/account")}
+        onBackToAdmin={() => navigate("/admin")}
         onSignOut={handleSignOut}
       >
         {screen}

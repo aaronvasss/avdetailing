@@ -21,11 +21,16 @@ import {
   ShieldCheck,
   Settings,
   ClipboardCheck,
+  ListChecks,
+  Wallet,
+  Navigation,
+  Bug,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { getActiveAlertCount } from "./AdminNotificationsTab";
+import { ADMIN_CUSTOMER_VIEW_URL, visibleAdminTabs } from "@/lib/admin-tabs";
 
 interface AdminLayoutProps {
   children: ReactNode;
@@ -36,30 +41,30 @@ interface AdminLayoutProps {
   headerAction?: ReactNode;
 }
 
-interface NavItem {
-  id: string;
-  label: string;
-  icon: React.ReactNode;
-  adminOnly?: boolean;
-}
-
-const navItems: NavItem[] = [
-  { id: "overview", label: "Overview", icon: <LayoutDashboard className="h-4 w-4" /> },
-  { id: "calendar", label: "Calendar", icon: <CalendarDays className="h-4 w-4" /> },
-  { id: "bookings", label: "Bookings", icon: <Calendar className="h-4 w-4" /> },
-  { id: "appointments", label: "Appointments", icon: <Clock className="h-4 w-4" /> },
-  { id: "clients", label: "Clients", icon: <Users className="h-4 w-4" /> },
-  { id: "memberships", label: "Memberships", icon: <Users className="h-4 w-4" />, adminOnly: true },
-  { id: "quotes", label: "Quotes", icon: <MessageSquare className="h-4 w-4" /> },
-  { id: "notifications", label: "Notifications", icon: <Bell className="h-4 w-4" /> },
-  { id: "services", label: "Services", icon: <Car className="h-4 w-4" />, adminOnly: true },
-  { id: "analytics", label: "Analytics", icon: <BarChart3 className="h-4 w-4" />, adminOnly: true },
-  { id: "messages", label: "Messages", icon: <MessageSquare className="h-4 w-4" /> },
-  { id: "reminders", label: "Reminders", icon: <Bell className="h-4 w-4" /> },
-  { id: "sms-debug", label: "SMS Debug", icon: <TestTube className="h-4 w-4" />, adminOnly: true },
-  { id: "data-audit", label: "Data Audit", icon: <ClipboardCheck className="h-4 w-4" />, adminOnly: true },
-  { id: "settings", label: "Settings", icon: <Settings className="h-4 w-4" />, adminOnly: true },
-];
+const navIcons: Record<string, React.ReactNode> = {
+  overview: <LayoutDashboard className="h-4 w-4" />,
+  calendar: <CalendarDays className="h-4 w-4" />,
+  bookings: <Calendar className="h-4 w-4" />,
+  appointments: <Clock className="h-4 w-4" />,
+  clients: <Users className="h-4 w-4" />,
+  memberships: <Users className="h-4 w-4" />,
+  quotes: <MessageSquare className="h-4 w-4" />,
+  notifications: <Bell className="h-4 w-4" />,
+  services: <Car className="h-4 w-4" />,
+  analytics: <BarChart3 className="h-4 w-4" />,
+  messages: <MessageSquare className="h-4 w-4" />,
+  reminders: <Bell className="h-4 w-4" />,
+  "sms-debug": <TestTube className="h-4 w-4" />,
+  "data-audit": <ClipboardCheck className="h-4 w-4" />,
+  settings: <Settings className="h-4 w-4" />,
+  "booking-calendar": <CalendarDays className="h-4 w-4" />,
+  "appointment-list": <ListChecks className="h-4 w-4" />,
+  "analytics-summary": <BarChart3 className="h-4 w-4" />,
+  "team-chat": <MessageSquare className="h-4 w-4" />,
+  payroll: <Wallet className="h-4 w-4" />,
+  "team-tracking": <Navigation className="h-4 w-4" />,
+  "error-logs": <Bug className="h-4 w-4" />,
+};
 
 export function AdminLayout({ 
   children, 
@@ -118,7 +123,7 @@ export function AdminLayout({
     navigate("/");
   };
 
-  const filteredNavItems = navItems.filter(item => !item.adminOnly || isAdmin);
+  const filteredNavItems = visibleAdminTabs(isAdmin).map((tab) => ({ ...tab, icon: navIcons[tab.id] }));
 
   return (
     <div className="min-h-screen bg-background">
@@ -215,7 +220,7 @@ export function AdminLayout({
               </h2>
             </div>
             <Link
-              to="/account"
+              to={isAdmin ? ADMIN_CUSTOMER_VIEW_URL : "/account"}
               className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
               onClick={() => setSidebarOpen(false)}
             >
