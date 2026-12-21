@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import AdminPage from "@/pages/AdminPage";
 import AccountPage from "@/pages/AccountPage";
-import { ADMIN_TABS, LEGACY_ACCOUNT_ADMIN_TABS, adminTabFromParam, adminUrlForAccountSearch, visibleAdminTabs } from "@/lib/admin-tabs";
+import { ADMIN_TABS, LEGACY_ACCOUNT_ADMIN_TABS, adminTabFromParam, adminUrlForAccountSearch, visibleAdminTabs, adminMenuSections } from "@/lib/admin-tabs";
 
 type Auth = { user: null | { id: string; email: string }; role: string; roles: string[]; loading: boolean; isAdmin: boolean; isStaff: boolean; isManager: boolean; isMarketing: boolean };
 const signedIn = (role: string): Auth => ({
@@ -62,14 +62,21 @@ function renderApp(entry: string) {
   </Routes></MemoryRouter>);
 }
 
-beforeEach(() => { cleanup(); mocks.auth = signedIn("admin"); });
+beforeEach(() => { cleanup(); localStorage.clear(); mocks.auth = signedIn("admin"); });
 
 const OLD_ADMIN_PAGE_TABS = ["overview", "calendar", "bookings", "appointments", "clients", "memberships", "quotes", "notifications", "services", "analytics", "messages", "reminders", "sms-debug", "data-audit", "settings"];
 const OLD_ACCOUNT_DASHBOARD_TABS = ["dashboard", "calendar", "appointments", "customers", "memberships", "analytics", "team-chat", "payroll", "team-tracking", "error-logs", "settings"];
 
 describe("single admin area", () => {
-  it("keeps the existing menu order and appends the moved items", () => {
-    expect(ADMIN_TABS.slice(0, OLD_ADMIN_PAGE_TABS.length).map((t) => t.id)).toEqual(OLD_ADMIN_PAGE_TABS);
+  it("groups every screen in the requested order", () => {
+    expect(adminMenuSections(true).map(g => [g.section, g.items.map(t => t.label)])).toEqual([
+      ["Today", ["Overview", "Calendar", "Booking Calendar"]],
+      ["Jobs", ["Appointments", "Appointment List", "Bookings", "Quotes"]],
+      ["Customers", ["Clients", "Memberships", "Messages", "Reminders"]],
+      ["Team", ["Team & Payroll", "Team Tracking", "Team Chat"]],
+      ["Money", ["Analytics", "Analytics Summary"]],
+      ["Settings", ["Services", "Notifications", "Business Settings", "Advanced"]],
+    ]);
     expect(OLD_ACCOUNT_DASHBOARD_TABS.every((old) => ADMIN_TABS.some((t) => t.id === LEGACY_ACCOUNT_ADMIN_TABS[old]))).toBe(true);
     expect(new Set(ADMIN_TABS.map((t) => t.id)).size).toBe(ADMIN_TABS.length);
   });
@@ -90,7 +97,8 @@ describe("single admin area", () => {
     renderApp("/admin");
     expect(await screen.findByRole("button", { name: "Team & Payroll" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Team Tracking" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Error Logs" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Advanced" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Error Logs" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Team Chat" })).toBeInTheDocument();
   });
 
@@ -129,12 +137,46 @@ describe("admin area access", () => {
 
   it("keeps admin-only screens admin-only and staff screens as they were", () => {
     const staff = visibleAdminTabs(false).map((t) => t.id);
-    expect(staff).toEqual(["overview", "calendar", "bookings", "appointments", "clients", "quotes", "notifications", "messages", "reminders"]);
+    expect(staff.sort()).toEqual(["overview", "calendar", "bookings", "appointments", "clients", "quotes", "notifications", "messages", "reminders"].sort());
+    expect(adminMenuSections(false).map(g => g.section)).toEqual(["Today", "Jobs", "Customers", "Settings"]);
     for (const tab of ["payroll", "team-tracking", "team-chat", "error-logs", "settings", "memberships"]) {
       expect(adminTabFromParam(tab, false)).toBeNull();
       expect(adminTabFromParam(tab, true)).toBe(tab);
     }
     expect(adminTabFromParam("nope", true)).toBeNull();
     expect(adminUrlForAccountSearch("?tab=vehicles")).toBe("/admin");
+  });
+});
+
+
+describe("grouped navigation", () => {
+  it("opens Advanced and switches between all three unchanged tools", async () => {
+    renderApp("/admin?tab=advanced");
+    await waitFor(() => expect(screen.getByTestId("screen")).toHaveTextContent("sms-debug"));
+    for (const [label, id] of [["Data Audit", "data-audit"], ["Error Logs", "error-logs"], ["SMS Debug", "sms-debug"]]) {
+      fireEvent.mouseDown(screen.getByRole("tab", { name: label }), { button: 0, ctrlKey: false });
+      await waitFor(() => expect(screen.getByTestId("screen")).toHaveTextContent(id));
+      expect(screen.getByTestId("location")).toHaveTextContent(`/admin?tab=${id}`);
+    }
+  });
+  it("remembers collapsed sections while the current section stays open", async () => {
+    renderApp("/admin?tab=overview");
+    fireEvent.click(screen.getByRole("button", { name: "Team" }));
+    expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-expanded", "false");
+    expect(JSON.parse(localStorage.getItem("av-admin-menu-sections")!)).toEqual({ Team: true });
+    cleanup();
+    renderApp("/admin?tab=payroll");
+    expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Team" }));
+    expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-expanded", "true");
+  });
+  it("closes the mobile drawer after selecting a screen", async () => {
+    renderApp("/admin");
+    fireEvent.click(screen.getByRole("button", { name: "Open admin menu" }));
+    const dialog = screen.getByRole("dialog", { name: "Admin menu" });
+    const { within } = await import("@testing-library/react");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Clients" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Admin menu" })).not.toBeInTheDocument());
+    expect(screen.getByTestId("screen")).toHaveTextContent("clients");
   });
 });

@@ -32,7 +32,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SEOHead } from "@/components/seo/SEOHead";
 import { formatTime12h, parseDateString } from "@/lib/time-format";
 import { signInReturnUrl } from "@/lib/auth-return";
-import { ADMIN_TABS, DEFAULT_ADMIN_TAB, adminTabFromParam } from "@/lib/admin-tabs";
+import { ADMIN_TABS, DEFAULT_ADMIN_TAB, adminTabFromParam, adminMenuTab, visibleAdminTabs } from "@/lib/admin-tabs";
 
 // Screens moved from the former account-page admin dashboard; loaded only when opened.
 const AppointmentsTab = lazy(() => import("@/components/account/AppointmentsTab").then((m) => ({ default: m.AppointmentsTab })));
@@ -245,6 +245,7 @@ export default function AdminPage() {
         return <AdminMessagesTab />;
       case "reminders":
         return <AdminRemindersTab />;
+      case "advanced":
       case "sms-debug":
         return isAdmin ? <AdminSmsDebugTab /> : null;
       case "data-audit":
@@ -270,7 +271,9 @@ export default function AdminPage() {
     }
   };
 
-  const activeTab = ADMIN_TABS.find((tab) => tab.id === currentTab);
+  const inAdvanced = adminMenuTab(currentTab) === "advanced";
+  const advancedTab = currentTab === "advanced" ? "sms-debug" : currentTab;
+  const activeTab = ADMIN_TABS.find((tab) => tab.id === (inAdvanced ? "advanced" : currentTab));
 
   return (
     <>
@@ -298,7 +301,16 @@ export default function AdminPage() {
         </div>}
         <div key={bookingRefreshKey}>
           <Suspense fallback={<div className="flex items-center justify-center py-24 text-muted-foreground"><Loader2 className="h-6 w-6 animate-spin" /></div>}>
-            {renderTab()}
+            {inAdvanced && isAdmin ? (
+              <Tabs value={advancedTab} onValueChange={setCurrentTab}>
+                <TabsList aria-label="Advanced tools" className="h-auto flex flex-wrap justify-start">
+                  {visibleAdminTabs(isAdmin).filter(tab => tab.parent === "advanced").map(tab => (
+                    <TabsTrigger key={tab.id} value={tab.id} className="min-h-11">{tab.label}</TabsTrigger>
+                  ))}
+                </TabsList>
+                <TabsContent value={advancedTab}>{renderTab()}</TabsContent>
+              </Tabs>
+            ) : renderTab()}
           </Suspense>
         </div>
       </AdminLayout>

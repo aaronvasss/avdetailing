@@ -1,7 +1,8 @@
 import { ReactNode, useEffect, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
 import {
   LayoutDashboard,
@@ -14,7 +15,7 @@ import {
   Users,
   BarChart3,
   Menu,
-  X,
+  ChevronDown,
   LogOut,
   Car,
   Shield,
@@ -30,7 +31,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { getActiveAlertCount } from "./AdminNotificationsTab";
-import { ADMIN_CUSTOMER_VIEW_URL, visibleAdminTabs } from "@/lib/admin-tabs";
+import { ADMIN_CUSTOMER_VIEW_URL, adminMenuSections, adminMenuTab } from "@/lib/admin-tabs";
 
 interface AdminLayoutProps {
   children: ReactNode;
@@ -56,6 +57,7 @@ const navIcons: Record<string, React.ReactNode> = {
   reminders: <Bell className="h-4 w-4" />,
   "sms-debug": <TestTube className="h-4 w-4" />,
   "data-audit": <ClipboardCheck className="h-4 w-4" />,
+  advanced: <Shield className="h-4 w-4" />,
   settings: <Settings className="h-4 w-4" />,
   "booking-calendar": <CalendarDays className="h-4 w-4" />,
   "appointment-list": <ListChecks className="h-4 w-4" />,
@@ -75,6 +77,24 @@ export function AdminLayout({
   headerAction
 }: AdminLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [closedSections, setClosedSections] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("av-admin-menu-sections") || "{}");
+      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    }
+    catch { return {}; }
+  });
+  const activeMenuTab = adminMenuTab(currentTab);
+  const groups = adminMenuSections(isAdmin);
+  const activeSection = groups.find(group => group.items.some(item => item.id === activeMenuTab))?.section;
+  const toggleSection = (section: string) => {
+    if (section === activeSection) return;
+    setClosedSections(prev => {
+      const next = { ...prev, [section]: !prev[section] };
+      try { localStorage.setItem("av-admin-menu-sections", JSON.stringify(next)); } catch { /* Storage may be unavailable. */ }
+      return next;
+    });
+  };
   const [quotesAttentionCount, setQuotesAttentionCount] = useState(0);
   const [alertCount, setAlertCount] = useState(0);
   const navigate = useNavigate();
@@ -123,7 +143,74 @@ export function AdminLayout({
     navigate("/");
   };
 
-  const filteredNavItems = visibleAdminTabs(isAdmin).map((tab) => ({ ...tab, icon: navIcons[tab.id] }));
+
+  const renderMenu = (menuId: string) => (
+          <nav className="flex flex-col gap-1 p-4">
+            {groups.map(group => {
+              const open = group.section === activeSection || !closedSections[group.section];
+              return <section key={group.section}>
+                <h2><button type="button" aria-expanded={open} aria-controls={`${menuId}-${group.section}`}
+                  onClick={() => toggleSection(group.section)}
+                  className="flex min-h-11 w-full items-center justify-between px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {group.section}<ChevronDown className={cn("h-3 w-3 transition-transform", !open && "-rotate-90")} />
+                </button></h2>
+                <div id={`${menuId}-${group.section}`} hidden={!open} className={cn("flex-col gap-1", open ? "flex" : "hidden")}>
+            {group.items.map((item) => (
+              <button
+                key={item.id}
+                aria-current={activeMenuTab === item.id ? "page" : undefined}
+                onClick={() => {
+                  onTabChange(item.id);
+                  setSidebarOpen(false);
+                }}
+                className={cn(
+                  "flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  activeMenuTab === item.id
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                )}
+              >
+                {navIcons[item.id]}
+                <span className="flex-1 text-left">{item.label}</span>
+                {item.id === "quotes" && quotesAttentionCount > 0 && (
+                  <Badge variant="destructive" className="h-5 min-w-[20px] px-1.5 text-[10px]">
+                    {quotesAttentionCount}
+                  </Badge>
+                )}
+                {item.id === "notifications" && alertCount > 0 && (
+                  <Badge variant="destructive" className="h-5 min-w-[20px] px-1.5 text-[10px]">
+                    {alertCount}
+                  </Badge>
+                )}
+              </button>
+            ))}
+                </div>
+              </section>;
+            })}
+
+            <div className="mt-6 mb-4 px-3">
+              <h2 className="text-xs font-semibold uppercase text-muted-foreground tracking-wider">
+                Quick Links
+              </h2>
+            </div>
+            <Link
+              to={isAdmin ? ADMIN_CUSTOMER_VIEW_URL : "/account"}
+              className="flex min-h-11 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              onClick={() => setSidebarOpen(false)}
+            >
+              <Users className="h-4 w-4" />
+              My Account
+            </Link>
+            <Link
+              to="/"
+              className="flex min-h-11 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              onClick={() => setSidebarOpen(false)}
+            >
+              <Car className="h-4 w-4" />
+              View Website
+            </Link>
+          </nav>
+  );
 
   return (
     <div className="min-h-screen bg-background">
@@ -134,10 +221,12 @@ export function AdminLayout({
             <Button
               variant="ghost"
               size="icon"
-              className="md:hidden"
+              className="md:hidden min-h-11 min-w-11"
+              aria-label="Open admin menu"
+              aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen(!sidebarOpen)}
             >
-              {sidebarOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              <Menu className="h-5 w-5" />
             </Button>
             <Link to="/" className="flex items-center gap-2">
               <Car className="h-6 w-6 text-primary" />
@@ -172,82 +261,19 @@ export function AdminLayout({
       </header>
 
       <div className="flex">
-        {/* Sidebar */}
-        <aside
-          className={cn(
-            "fixed inset-y-0 left-0 z-40 w-64 transform bg-card border-r transition-transform duration-200 ease-in-out md:relative md:translate-x-0 md:pt-0 pt-16",
-            sidebarOpen ? "translate-x-0" : "-translate-x-full"
-          )}
-        >
-          <nav className="flex flex-col gap-1 p-4">
-            <div className="mb-4 px-3">
-              <h2 className="text-xs font-semibold uppercase text-muted-foreground tracking-wider">
-                Dashboard
-              </h2>
-            </div>
-            {filteredNavItems.map((item) => (
-              <button
-                key={item.id}
-                onClick={() => {
-                  onTabChange(item.id);
-                  setSidebarOpen(false);
-                }}
-                className={cn(
-                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                  currentTab === item.id
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                )}
-              >
-                {item.icon}
-                <span className="flex-1 text-left">{item.label}</span>
-                {item.id === "quotes" && quotesAttentionCount > 0 && (
-                  <Badge variant="destructive" className="h-5 min-w-[20px] px-1.5 text-[10px]">
-                    {quotesAttentionCount}
-                  </Badge>
-                )}
-                {item.id === "notifications" && alertCount > 0 && (
-                  <Badge variant="destructive" className="h-5 min-w-[20px] px-1.5 text-[10px]">
-                    {alertCount}
-                  </Badge>
-                )}
-              </button>
-            ))}
-
-            <div className="mt-6 mb-4 px-3">
-              <h2 className="text-xs font-semibold uppercase text-muted-foreground tracking-wider">
-                Quick Links
-              </h2>
-            </div>
-            <Link
-              to={isAdmin ? ADMIN_CUSTOMER_VIEW_URL : "/account"}
-              className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-              onClick={() => setSidebarOpen(false)}
-            >
-              <Users className="h-4 w-4" />
-              My Account
-            </Link>
-            <Link
-              to="/"
-              className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-              onClick={() => setSidebarOpen(false)}
-            >
-              <Car className="h-4 w-4" />
-              View Website
-            </Link>
-          </nav>
+        <aside className="hidden md:block w-64 shrink-0 border-r bg-card">
+          <div className="sticky top-16 max-h-[calc(100dvh-4rem)] overflow-y-auto">{renderMenu("desktop")}</div>
         </aside>
-
-        {/* Overlay for mobile */}
-        {sidebarOpen && (
-          <div 
-            className="fixed inset-0 bg-black/50 z-30 md:hidden"
-            onClick={() => setSidebarOpen(false)}
-          />
-        )}
+        <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
+          <SheetContent side="left" className="w-72 max-w-[90vw] overflow-y-auto p-0 pt-12">
+            <SheetTitle className="sr-only">Admin menu</SheetTitle>
+            <SheetDescription className="sr-only">Choose an admin screen.</SheetDescription>
+            {renderMenu("mobile")}
+          </SheetContent>
+        </Sheet>
 
         {/* Main Content */}
-        <main className="flex-1 p-4 md:p-6 lg:p-8">
+        <main className="min-w-0 flex-1 p-4 md:p-6 lg:p-8">
           {children}
         </main>
       </div>

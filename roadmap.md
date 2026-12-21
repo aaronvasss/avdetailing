@@ -1,3 +1,7 @@
+# Admin menu grouping
+- [x] Grouped registry/menu, Advanced sub-tabs and old links, persistent collapse preferences and mobile drawer; all screens and role rules retained. No publication or deployment.
+- [x] 847 tests passed; preview build OK; mocked desktop/390px drawer checks passed (collapse persistence, active section, 44px target and close-on-pick). Real signed-in admin session not exercised.
+
 # GoHighLevel sync — Phase 1 (November 7)
 - [x] Sync queue, links, settings and admin controls added; triggers on bookings, inquiries, ratings, memberships and refunds tested on an isolated test database, then applied. Sending OFF and GHL-messaging switch OFF.
 - [x] ghl-sync worker (scheduler-only) and ghl-backfill (admin-only, dry run first; upcoming + completed only) deployed; both refuse signed-out requests. Messaging switch added to reminder, review-request, booking-text and worker job-update senders (no change while OFF).
