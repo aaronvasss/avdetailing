@@ -26,6 +26,7 @@ import { toDbTime, formatTime12h, toDateString, parseDateString, addMinutesTo12h
 import { useSchedulingSettings } from "@/hooks/useSchedulingSettings";
 import { useWorkersList } from "@/hooks/useWorkersList";
 import { resolveAssignedWorkerUserId } from "@/lib/workerAssignments";
+import { fetchWorkerOverlapJobs, workerOverlappingJobs, workerOverlapWarning, type WorkerOverlapJob } from "@/lib/admin-worker-overlap";
 import { updateCustomerVehicle, findOrCreateClientVehicle } from "@/lib/customerVehicles";
 import { DEFAULT_HOURLY_RATE } from "@/lib/worker-pay";
 import { generateBookingReceiptHTML, openReceiptPrintWindow } from "@/lib/generateReceipt";
@@ -148,6 +149,7 @@ export function BookingEditDialog({ booking, open, onOpenChange, onSave, isAdmin
   const [notes, setNotes] = useState<InternalNote[]>([]);
   const [loadingNotes, setLoadingNotes] = useState(false);
   const [availableSlots, setAvailableSlots] = useState<string[]>([]);
+  const [workerJobs, setWorkerJobs] = useState<{ date: string; jobs: WorkerOverlapJob[] } | null>(null);
   const { config: schedulingConfig, isDateBlocked } = useSchedulingSettings();
   const [editAssignedWorkerId, setEditAssignedWorkerId] = useState<string>("unassigned");
   const [editUseCustomPayRate, setEditUseCustomPayRate] = useState(false);
@@ -156,6 +158,21 @@ export function BookingEditDialog({ booking, open, onOpenChange, onSave, isAdmin
   const [editTipAmount, setEditTipAmount] = useState("");
   const [workerDefaultPayType, setWorkerDefaultPayType] = useState<"hourly">("hourly");
   const [workerDefaultPayRate, setWorkerDefaultPayRate] = useState<string>("");
+  const workerDate = scheduledDate ? toDateString(scheduledDate) : "";
+  useEffect(() => {
+    if (!open || !isAdmin || !workerDate) { setWorkerJobs(null); return; }
+    let cancelled = false;
+    setWorkerJobs(null);
+    fetchWorkerOverlapJobs(workerDate).then(jobs => {
+      if (!cancelled) setWorkerJobs({ date: workerDate, jobs });
+    }).catch(() => { if (!cancelled) toast.error("Could not check technician availability. You can still book."); });
+    return () => { cancelled = true; };
+  }, [open, isAdmin, workerDate]);
+  const workerAvailabilityReady = workerJobs?.date === workerDate && !!scheduledTime;
+  const workerConflicts = (workerId: string) => workerOverlappingJobs(workerId, workerDate, scheduledTime,
+    booking?.duration_minutes || getPackageDuration(booking?.services?.slug || "") || 120,
+    workerAvailabilityReady ? workerJobs.jobs : [], schedulingConfig, workers, booking?.id);
+  const selectedWorkerName = workers.find(w => w.user_id === resolveAssignedWorkerUserId(editAssignedWorkerId, workers))?.display_name || "Technician";
 
   // Editable customer fields
   const [editGuestName, setEditGuestName] = useState("");
@@ -933,10 +950,16 @@ export function BookingEditDialog({ booking, open, onOpenChange, onSave, isAdmin
                       {workers.map((w) => (
                         <SelectItem key={w.user_id} value={w.user_id}>
                           {w.display_name}{w.is_owner ? " (Owner)" : ""}
+                          {workerAvailabilityReady ? ` — ${workerConflicts(w.user_id).length ? "Busy" : "Free"}` : ""}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
+                  {workerConflicts(editAssignedWorkerId).map(job => (
+                    <p key={job.id} role="status" className="text-xs text-amber-500">
+                      {workerOverlapWarning(selectedWorkerName, job)}
+                    </p>
+                  ))}
                   {workers.find((w) => w.user_id === editAssignedWorkerId)?.is_owner && (
                     <p className="text-xs text-muted-foreground">
                       Auto-assigned to owner by default. Reassign as needed.
@@ -1135,6 +1158,11 @@ export function BookingEditDialog({ booking, open, onOpenChange, onSave, isAdmin
             </div>
 
             <div className="p-3 bg-blue-50 dark:bg-blue-950/30 rounded-md text-sm">
+              {isAdmin && workerConflicts(editAssignedWorkerId).map(job => (
+                <p key={job.id} role="status" className="text-xs text-amber-500 mb-2">
+                  {workerOverlapWarning(selectedWorkerName, job)}
+                </p>
+              ))}
               <div className="flex items-center gap-2 text-blue-700 dark:text-blue-300">
                 <Clock className="h-4 w-4" />
                 <span className="font-medium">Duration: {formatDuration(booking.duration_minutes || 120)}</span>

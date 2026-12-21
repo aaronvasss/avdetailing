@@ -20,7 +20,8 @@ import { useWorkersList } from "@/hooks/useWorkersList";
 import { resolveAssignedWorkerUserId } from "@/lib/workerAssignments";
 import { fetchClientVehicles, findOrCreateClientVehicle, describeVehicle, type CustomerVehicle } from "@/lib/customerVehicles";
 import { Car, CheckCircle2, Clock } from "lucide-react";
-import { generateTimeSlots, getPackageDuration, formatDuration, DEFAULT_DURATION, countOverlappingAppointments, parseExactTime } from "@/lib/scheduling";
+import { generateTimeSlots, getPackageDuration, formatDuration, DEFAULT_DURATION, parseExactTime } from "@/lib/scheduling";
+import { fetchWorkerOverlapJobs, workerOverlappingJobs, workerOverlapWarning, type WorkerOverlapJob } from "@/lib/admin-worker-overlap";
 import { useSchedulingSettings } from "@/hooks/useSchedulingSettings";
 import { useAdminCheck } from "@/hooks/useAdminCheck";
 import { toDbTime, formatTime12h, toDateString, addMinutesTo12h, groupSlotsByPeriod, parseDateString, businessAppointmentInstant } from "@/lib/time-format";
@@ -196,7 +197,7 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
   // Scheduling (shared business hours / buffer / blocked dates / conflicts)
   const { config: schedulingConfig, isDateBlocked } = useSchedulingSettings();
   const [availableSlots, setAvailableSlots] = useState<string[]>([]);
-  const [dayBookings, setDayBookings] = useState<Array<{ id: string; scheduled_time: string; duration_minutes: number | null }>>([]);
+  const [workerJobs, setWorkerJobs] = useState<{ date: string; jobs: WorkerOverlapJob[] } | null>(null);
   const [exactTimeText, setExactTimeText] = useState("");
   const [exactTimeInvalid, setExactTimeInvalid] = useState(false);
   const [loadingSlots, setLoadingSlots] = useState(false);
@@ -619,7 +620,6 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
   useEffect(() => {
     if (!open || !form.scheduledDate) {
       setAvailableSlots([]);
-      setDayBookings([]);
       return;
     }
     let cancelled = false;
@@ -633,13 +633,11 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
           .eq("scheduled_date", dateStr)
           .in("status", ["pending", "confirmed", "in_progress"]);
         if (cancelled) return;
-        setDayBookings(existing || []);
         setAvailableSlots(
           generateTimeSlots(serviceDurationMinutes, existing || [], schedulingConfig, { dateStr, allowOutsideHours: isAdmin })
         );
       } catch (err) {
         if (!cancelled) {
-          setDayBookings([]);
           setAvailableSlots(
             generateTimeSlots(serviceDurationMinutes, [], schedulingConfig, { dateStr, allowOutsideHours: isAdmin })
           );
@@ -660,10 +658,20 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
     return groupSlotsByPeriod(slots);
   }, [availableSlots, form.scheduledTime]);
 
-  const overlapCount = useMemo(
-    () => form.scheduledTime ? countOverlappingAppointments(form.scheduledTime, serviceDurationMinutes, dayBookings, schedulingConfig) : 0,
-    [form.scheduledTime, serviceDurationMinutes, dayBookings, schedulingConfig],
-  );
+  const workerDate = form.scheduledDate ? toDateString(form.scheduledDate) : "";
+  useEffect(() => {
+    if (!open || !workerDate) { setWorkerJobs(null); return; }
+    let cancelled = false;
+    setWorkerJobs(null);
+    fetchWorkerOverlapJobs(workerDate).then(jobs => {
+      if (!cancelled) setWorkerJobs({ date: workerDate, jobs });
+    }).catch(() => { if (!cancelled) toast.error("Could not check technician availability. You can still book."); });
+    return () => { cancelled = true; };
+  }, [open, workerDate]);
+  const workerAvailabilityReady = workerJobs?.date === workerDate && !!form.scheduledTime;
+  const workerConflicts = (workerId: string) => workerOverlappingJobs(workerId, workerDate, form.scheduledTime,
+    serviceDurationMinutes, workerAvailabilityReady ? workerJobs.jobs : [], schedulingConfig, workers);
+  const selectedWorkerName = workers.find(w => w.user_id === resolveAssignedWorkerUserId(assignedWorkerId, workers))?.display_name || "Technician";
 
   // Keep the typed-time box in step with the dropdown / restored drafts.
   useEffect(() => {
@@ -1246,12 +1254,12 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
                     {addMinutesTo12h(form.scheduledTime, serviceDurationMinutes)}
                   </p>
                 )}
-                {form.scheduledTime && overlapCount > 0 && (
-                  <p role="status" className="text-xs text-amber-500 mt-1 flex items-center gap-1">
+                {workerConflicts(assignedWorkerId).map(job => (
+                  <p key={job.id} role="status" className="text-xs text-amber-500 mt-1 flex items-center gap-1">
                     <AlertTriangle className="h-3 w-3 shrink-0" />
-                    Overlaps with {overlapCount} other appointment{overlapCount > 1 ? "s" : ""}. You can still book.
+                    {workerOverlapWarning(selectedWorkerName, job)}
                   </p>
-                )}
+                ))}
               </div>
             </div>
           </div>
@@ -1490,7 +1498,9 @@ export function AdminBookingModal({ open, onOpenChange, onSuccess }: AdminBookin
               <SelectContent>
                 <SelectItem value="unassigned">Unassigned</SelectItem>
                 {workers.map((w) => (
-                  <SelectItem key={w.user_id} value={w.user_id}>{w.display_name}</SelectItem>
+                  <SelectItem key={w.user_id} value={w.user_id}>
+                    {w.display_name}{workerAvailabilityReady ? ` — ${workerConflicts(w.user_id).length ? "Busy" : "Free"}` : ""}
+                  </SelectItem>
                 ))}
               </SelectContent>
             </Select>
