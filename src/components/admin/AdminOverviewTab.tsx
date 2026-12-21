@@ -11,11 +11,11 @@ import {
   Loader2, MessageSquare, Eye, ChevronRight,
   CreditCard, UserCheck
 } from "lucide-react";
-import { format, isToday, startOfWeek, endOfWeek, startOfMonth, endOfMonth, addDays } from "date-fns";
+import { format } from "date-fns";
+import { parseDateString } from "@/lib/time-format";
+import { overviewPeriods, overviewRevenue, overviewMonthTips, overviewCustomerCount, readOverviewRows, shiftOverviewDate } from "@/lib/admin-overview";
 import { toast } from "sonner";
 import { checkRecentNotification, logNotification } from "@/lib/notification-log";
-
-const PAID_STATUSES = ["paid", "completed"];
 
 const formatStatusLabel = (status: string): string => {
   return status
@@ -56,7 +56,7 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
   const [activeMemberships, setActiveMemberships] = useState(0);
   const [totalCustomers, setTotalCustomers] = useState(0);
   const [monthRevenue, setMonthRevenue] = useState(0);
-  const [totalTips, setTotalTips] = useState(0);
+  const [monthTips, setMonthTips] = useState(0);
   const [sendingBulk, setSendingBulk] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<{ current: number; total: number; skipped: number } | null>(null);
 
@@ -66,13 +66,14 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
       fetchMemberships();
       fetchCustomerCount();
       fetchMonthRevenue();
-      fetchTotalTips();
+      fetchMonthTips();
     }
   }, []);
 
   const fetchBookings = async () => {
     setLoading(true);
-    const { data, error } = await supabase
+    try {
+    const data = await readOverviewRows((from, to) => supabase
       .from("bookings")
       .select(`
         id,
@@ -91,16 +92,10 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
         assigned_worker_id,
         services (name)
       `)
-      .gte("scheduled_date", format(addDays(new Date(), -30), "yyyy-MM-dd"))
+      .gte("scheduled_date", shiftOverviewDate(overviewPeriods().today, -30))
       .order("scheduled_date", { ascending: true })
-      .order("scheduled_time", { ascending: true });
-
-    if (error) {
-      console.error("Error fetching bookings:", error);
-      toast.error("Failed to load bookings");
-      setLoading(false);
-      return;
-    }
+      .order("scheduled_time", { ascending: true })
+      .order("id", { ascending: true }).range(from, to));
 
     // Fetch profiles for bookings with user_id, and worker names for assigned bookings
     const workerIds = new Set<string>();
@@ -150,7 +145,12 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
 
 
     setBookings(bookingsWithProfiles);
-    setLoading(false);
+    } catch (error) {
+      console.error("Error fetching bookings:", error);
+      toast.error("Failed to load bookings");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const fetchMemberships = async () => {
@@ -162,35 +162,50 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
   };
 
   const fetchCustomerCount = async () => {
-    const { count } = await supabase
-      .from("profiles")
-      .select("id", { count: "exact", head: true });
-    setTotalCustomers(count || 0);
+    try {
+      const [profiles, roles] = await Promise.all([
+        readOverviewRows((from, to) => supabase.from("profiles").select("user_id").order("id").range(from, to)),
+        readOverviewRows((from, to) => supabase.from("user_roles").select("user_id, role").order("id").range(from, to)),
+      ]);
+      setTotalCustomers(overviewCustomerCount(profiles, roles));
+    } catch { toast.error("Failed to load customer count"); }
   };
 
   const fetchMonthRevenue = async () => {
-    const monthStart = format(startOfMonth(new Date()), "yyyy-MM-dd");
-    const monthEnd = format(endOfMonth(new Date()), "yyyy-MM-dd");
-    const { data } = await supabase
+    const { monthStart, today } = overviewPeriods();
+    try {
+    const data = await readOverviewRows((from, to) => supabase
       .from("bookings")
-      .select("total_price, payment_status, status")
+      .select("scheduled_date, total_price, payment_status, status")
       .gte("scheduled_date", monthStart)
-      .lte("scheduled_date", monthEnd)
+      .lte("scheduled_date", today)
       .neq("status", "cancelled")
-      .in("payment_status", PAID_STATUSES);
-    const total = (data || []).reduce((sum, b) => sum + (b.total_price || 0), 0);
-    setMonthRevenue(total);
-
+      .in("payment_status", ["paid", "completed"])
+      .order("id").range(from, to));
+    setMonthRevenue(overviewRevenue(data, monthStart, today));
+    } catch { toast.error("Failed to load monthly revenue"); }
   };
 
-  const fetchTotalTips = async () => {
+  const fetchMonthTips = async () => {
+    const { monthStart, today, monthStartInstant, tomorrowInstant } = overviewPeriods();
+    try {
     const [onlineRes, bookingRes] = await Promise.all([
-      supabase.from("payment_records").select("amount_cents").eq("payment_type", "tip").eq("status", "paid"),
-      supabase.from("bookings").select("tip_amount").not("tip_amount", "is", null).gt("tip_amount", 0),
+      readOverviewRows((from, to) => supabase.from("payment_records")
+        .select("booking_id, amount_cents, created_at").eq("payment_type", "tip").eq("status", "paid")
+        .gte("created_at", monthStartInstant).lt("created_at", tomorrowInstant).order("id").range(from, to)),
+      readOverviewRows((from, to) => supabase.from("bookings").select("id, scheduled_date, tip_amount")
+        .gt("tip_amount", 0).gte("scheduled_date", monthStart).lte("scheduled_date", today).order("id").range(from, to)),
     ]);
-    const onlineTotal = (onlineRes.data || []).reduce((sum, r) => sum + (r.amount_cents || 0), 0) / 100;
-    const bookingTotal = (bookingRes.data || []).reduce((sum, r) => sum + Number(r.tip_amount || 0), 0);
-    setTotalTips(onlineTotal + bookingTotal);
+    // Also detect mirrored tips paid outside this month, without pulling the all-time ledger.
+    const recordedBookingIds = new Set<string>();
+    for (let offset = 0; offset < bookingRes.length; offset += 100) {
+      const records = await readOverviewRows((from, to) => supabase.from("payment_records").select("booking_id")
+        .eq("payment_type", "tip").eq("status", "paid")
+        .in("booking_id", bookingRes.slice(offset, offset + 100).map(b => b.id)).order("id").range(from, to));
+      records.forEach(r => recordedBookingIds.add(r.booking_id));
+    }
+    setMonthTips(overviewMonthTips(onlineRes, bookingRes, recordedBookingIds, monthStart, today));
+    } catch { toast.error("Failed to load monthly tips"); }
   };
 
   const updateStatus = async (bookingId: string, newStatus: string) => {
@@ -219,34 +234,20 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
   };
 
   // Calculate KPIs
-  const today = new Date();
-  const todayStr = format(today, "yyyy-MM-dd");
-  const weekStart = startOfWeek(today, { weekStartsOn: 1 });
-  const weekEnd = endOfWeek(today, { weekStartsOn: 1 });
-
-  const todaysBookings = bookings.filter(b => isToday(new Date(b.scheduled_date)));
-  const thisWeekBookings = bookings.filter(b => {
-    const date = new Date(b.scheduled_date);
-    return date >= weekStart && date <= weekEnd;
-  });
-  const upcomingBookings = bookings.filter(b => {
-    const date = new Date(b.scheduled_date);
-    return date >= today && date <= addDays(today, 7);
-  });
+  const { today: todayStr, weekStart, weekEnd } = overviewPeriods();
+  const today = parseDateString(todayStr);
+  const todaysBookings = bookings.filter(b => b.scheduled_date === todayStr);
+  const thisWeekBookings = bookings.filter(b => b.scheduled_date >= weekStart && b.scheduled_date <= weekEnd);
+  const upcomingBookings = bookings.filter(b => b.scheduled_date >= todayStr && b.scheduled_date <= shiftOverviewDate(todayStr, 7));
   const pendingBookings = bookings.filter(b => b.status === "pending");
   const unpaidBookings = bookings.filter(b => 
     b.payment_status === "unpaid" && b.status !== "cancelled"
   );
   const cancelledBookings = bookings.filter(b => 
-    b.status === "cancelled" && new Date(b.scheduled_date) >= addDays(today, -7)
+    b.status === "cancelled" && b.scheduled_date >= shiftOverviewDate(todayStr, -7)
   );
-  const todayRevenue = todaysBookings
-    .filter(b => b.status !== "cancelled" && PAID_STATUSES.includes(b.payment_status))
-    .reduce((sum, b) => sum + (b.total_price || 0), 0);
-
-  const weekRevenue = thisWeekBookings
-    .filter(b => b.status !== "cancelled" && PAID_STATUSES.includes(b.payment_status))
-    .reduce((sum, b) => sum + (b.total_price || 0), 0);
+  const todayRevenue = overviewRevenue(todaysBookings, todayStr, todayStr);
+  const weekRevenue = overviewRevenue(thisWeekBookings, weekStart, weekEnd);
 
 
   const unassignedUpcoming = bookings.filter(b =>
@@ -413,22 +414,22 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
             ...(isAdmin ? [
               { value: `$${todayRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}`, label: "Today's Revenue", icon: DollarSign, iconColor: "text-green-500/50", cardClass: "bg-gradient-to-br from-green-500/10 to-green-500/5 border-green-500/20", valueColor: "text-green-600" },
               { value: `$${weekRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}`, label: "This Week Revenue", icon: DollarSign, iconColor: "text-green-500/50", cardClass: "bg-gradient-to-br from-green-500/10 to-green-500/5 border-green-500/20", valueColor: "text-green-600" },
-              { value: `$${(monthRevenue + totalTips).toLocaleString(undefined, { maximumFractionDigits: 0 })}`, label: "Revenue MTD", icon: DollarSign, iconColor: "text-green-500/50", cardClass: "bg-gradient-to-br from-green-500/10 to-green-500/5 border-green-500/20", valueColor: "text-green-600" },
+              { value: `$${monthRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}`, label: "Revenue MTD", icon: DollarSign, iconColor: "text-green-500/50", cardClass: "bg-gradient-to-br from-green-500/10 to-green-500/5 border-green-500/20", valueColor: "text-green-600" },
               { value: activeMemberships, label: "Members", icon: CreditCard, iconColor: "text-blue-500/50", cardClass: "bg-gradient-to-br from-blue-500/10 to-blue-500/5 border-blue-500/20", valueColor: "text-blue-600" },
             ] : []),
             { value: pendingBookings.length, label: "Pending", icon: AlertCircle, iconColor: "text-yellow-500/50", cardClass: "bg-gradient-to-br from-yellow-500/10 to-yellow-500/5 border-yellow-500/20", valueColor: "text-yellow-600" },
             ...(isAdmin ? [
               { value: totalCustomers, label: "Customers", icon: UserCheck, iconColor: "text-muted-foreground/50", cardClass: "", valueColor: "" },
-              { value: `$${totalTips.toLocaleString(undefined, { maximumFractionDigits: 0 })}`, label: "Tips Received", icon: DollarSign, iconColor: "text-emerald-500/50", cardClass: "bg-gradient-to-br from-emerald-500/10 to-emerald-500/5 border-emerald-500/20", valueColor: "text-emerald-600" },
+              { value: `$${monthTips.toLocaleString(undefined, { maximumFractionDigits: 0 })}`, label: "Tips MTD", icon: DollarSign, iconColor: "text-emerald-500/50", cardClass: "bg-gradient-to-br from-emerald-500/10 to-emerald-500/5 border-emerald-500/20", valueColor: "text-emerald-600" },
             ] : []),
           ].map((card, idx, arr) => {
             const Icon = card.icon;
             const isLastOdd = idx === arr.length - 1 && arr.length % 2 !== 0;
             const fullLabels: Record<string, string> = {
-              "Revenue MTD": "Monthly Revenue (Month-to-Date, paid only)",
+              "Revenue MTD": "Paid service revenue by appointment date, month-to-date in Central Time; excludes tips",
               "Members": "Active Membership Subscribers",
-              "Customers": "Total Registered Customers",
-              "Tips Received": "Total tips from all completed bookings",
+              "Customers": "Registered customers, excluding admin, staff, manager and worker roles",
+              "Tips MTD": "Month-to-date in Central Time: paid tips by payment date, manual tips by appointment date; counted once per booking",
             };
             const tooltip = fullLabels[card.label];
             const cardEl = (
@@ -617,7 +618,7 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
                   {/* Date + Time - left column */}
                   <div className="flex-shrink-0 min-w-[68px] text-center">
                     <div className="text-sm font-semibold text-foreground leading-tight">
-                      {format(new Date(booking.scheduled_date), "EEE, MMM d")}
+                      {format(parseDateString(booking.scheduled_date), "EEE, MMM d")}
                     </div>
                     <div className="text-xs text-muted-foreground mt-0.5">
                       {booking.scheduled_time.slice(0, 5)}
