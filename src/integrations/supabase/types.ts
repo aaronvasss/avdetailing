@@ -3064,6 +3064,12 @@ export type Database = {
           scheduled_time: string
         }[]
       }
+      get_full_start_times: {
+        Args: { _date: string; _duration_minutes: number }
+        Returns: {
+          start_minutes: number
+        }[]
+      }
       ghl_enqueue: {
         Args: {
           _booking: string

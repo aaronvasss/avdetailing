@@ -251,3 +251,6 @@
 - [x] Export Contacts produces a GHL-ready CSV from clients, including each client's latest vehicle and service.
 - [x] push-to-ghl function deployed; new-client and new-booking database triggers send to it in the background.
 - [ ] GHL_WEBHOOK_URL secret: waiting for owner to add it (the function does nothing until it is set).
+
+## Booking-times privacy (waiting on a website publish)
+- Source/preview calendar uses `get_full_start_times` (live in the database). After the owner publishes the website, apply `scripts/pending-migrations/retire_public_day_bookings.sql` to switch off public access to `get_day_bookings`, then mark the security finding fixed. Do not apply before publishing: the published calendar still depends on it.

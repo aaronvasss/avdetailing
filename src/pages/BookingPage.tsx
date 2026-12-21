@@ -21,6 +21,7 @@ import { generateICS } from "@/lib/calendar";
 import { format, addMinutes, parse } from "date-fns";
 import { 
   generateTimeSlots, 
+  removeFullStartTimes,
   getPackageDuration, 
   PACKAGE_DURATIONS, 
   DEFAULT_DURATION,
@@ -512,22 +513,24 @@ const BookingPage = () => {
     const dateStr = format(date, "yyyy-MM-dd");
     
     try {
-      // Fetch existing bookings for this date
-      const { data: existingBookings } = await supabase.rpc("get_day_bookings" as any, { _date: dateStr }) as { data: Array<{ scheduled_time: string; duration_minutes: number | null }> | null };
-
-      // Generate slots using a minimal duration so service length never blocks slots.
-      // Conflict checks still use real durations of EXISTING bookings to prevent overlap.
       // Use the real service length so no job runs past closing time.
       // Multi-day jobs (longer than the whole day) are capped to the day window.
       const dayWindow =
         (schedulingConfig.endHour * 60 + schedulingConfig.endMinute) -
         (schedulingConfig.startHour * 60 + schedulingConfig.startMinute);
       const slotDurationForDisplay = Math.min(selectedPackageDuration, dayWindow);
-      const slots = generateTimeSlots(
-        slotDurationForDisplay,
-        existingBookings || [],
-        schedulingConfig,
-        { dateStr }
+
+      // The server reports only which start times are full for this service
+      // length; individual appointments are never sent to the browser.
+      const { data: fullStarts, error: fullError } = await supabase.rpc("get_full_start_times" as any, {
+        _date: dateStr,
+        _duration_minutes: Math.round(slotDurationForDisplay),
+      }) as { data: Array<{ start_minutes: number }> | null; error: unknown };
+      if (fullError) throw fullError;
+
+      const slots = removeFullStartTimes(
+        generateTimeSlots(slotDurationForDisplay, [], schedulingConfig, { dateStr }),
+        (fullStarts || []).map((r) => r.start_minutes),
       );
       
       setAvailableSlots(slots);

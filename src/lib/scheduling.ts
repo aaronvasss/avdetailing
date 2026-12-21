@@ -196,6 +196,19 @@ export function generateTimeSlots(
 }
 
 /**
+ * Public booking calendar: drop start times the server reports as full.
+ * The server (get_full_start_times) owns the overlap/capacity check so the
+ * browser never receives other customers' appointment rows.
+ */
+export function removeFullStartTimes(
+  slots: string[],
+  fullStartMinutes: Array<number | null | undefined>,
+): string[] {
+  const full = new Set(fullStartMinutes.filter((m): m is number => typeof m === "number"));
+  return slots.filter((slot) => !full.has(timeToMinutes(slot)));
+}
+
+/**
  * Validates if a booking can be made at the specified time
  */
 export function validateBookingTime(
