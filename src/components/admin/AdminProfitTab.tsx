@@ -38,7 +38,7 @@ function Breakdown({ title, first, groups, label = (k: string) => k }: { title: 
     <Card>
       <CardHeader className="pb-2"><CardTitle className="text-base">{title}</CardTitle></CardHeader>
       <CardContent>
-        {groups.length === 0 ? <p className="text-sm text-muted-foreground">No paid jobs in this period.</p> : (
+        {groups.length === 0 ? <p className="text-sm text-muted-foreground">No scheduled jobs in this period.</p> : (
           <div className="overflow-x-auto rounded-md border">
             <Table>
               <TableHeader>
@@ -116,7 +116,7 @@ export function AdminProfitTab({ onNavigateTab }: Props) {
   const jobs = useMemo(() => inPeriod(allJobs, period.from, period.to), [allJobs, period.from, period.to]);
   const totals = profitTotals(jobs);
   const health = profitDataHealth(jobs, data?.ctx.travel ?? null);
-  const flagged = jobs.filter(j => j.paid && isFlagged(j));
+  const flagged = jobs.filter(isFlagged);
   const yearTotals = profitTotals(inPeriod(allJobs, yearStart, today));
   const goal = goalProgress(year, yearTotals, today);
 
@@ -138,13 +138,8 @@ export function AdminProfitTab({ onNavigateTab }: Props) {
 
   const healthItems: { ok: boolean; text: string; action: string; run: () => void }[] = data ? [
     {
-      ok: health.completedUnpaid.length === 0,
-      text: `${health.completedUnpaid.length} completed ${health.completedUnpaid.length === 1 ? "job is" : "jobs are"} still marked unpaid and not in the numbers below`,
-      action: "See jobs", run: () => setList({ title: "Completed jobs still marked unpaid", note: "Open a job and set Payment Status to Paid once you have been paid. Until then it adds no revenue, cost or profit to this page.", jobs: health.completedUnpaid }),
-    },
-    {
       ok: health.estimatedLabor.length === 0,
-      text: `${health.estimatedLabor.length} ${health.estimatedLabor.length === 1 ? "job has" : "jobs have"} estimated labor (scheduled time used, no job time logged)`,
+      text: `${health.estimatedLabor.length} finished ${health.estimatedLabor.length === 1 ? "job has" : "jobs have"} estimated labor (scheduled time used, no job time logged)`,
       action: "See jobs", run: () => setList({ title: "Jobs with estimated labor", note: "Labor uses the scheduled duration because the worker did not start and finish the job in the app.", jobs: health.estimatedLabor }),
     },
     ...(health.missingLabor.length ? [{
@@ -200,7 +195,7 @@ export function AdminProfitTab({ onNavigateTab }: Props) {
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-base">Data health</CardTitle>
-              <CardDescription>What to fix so the numbers below can be trusted. Only jobs marked paid count toward revenue, costs and profit.</CardDescription>
+              <CardDescription>What to fix so the numbers below can be trusted. Every scheduled job counts, whatever its payment status; cancelled and no-show jobs do not.</CardDescription>
             </CardHeader>
             <CardContent>
               <ul className="space-y-2">
@@ -216,7 +211,7 @@ export function AdminProfitTab({ onNavigateTab }: Props) {
           </Card>
 
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <Card><CardContent className="pt-4"><p className="text-xs text-muted-foreground">Paid revenue (no tips)</p><p className="text-xl font-bold">{money(totals.revenue)}</p><p className="text-xs text-muted-foreground">{totals.jobs} paid {totals.jobs === 1 ? "job" : "jobs"}</p></CardContent></Card>
+            <Card><CardContent className="pt-4"><p className="text-xs text-muted-foreground">Revenue (no tips)</p><p className="text-xl font-bold">{money(totals.revenue)}</p><p className="text-xs text-muted-foreground">Completed {money(totals.revenueCompleted)}</p><p className="text-xs text-muted-foreground">Upcoming {money(totals.revenueUpcoming)}</p><p className="text-xs text-muted-foreground">{totals.jobs} {totals.jobs === 1 ? "job" : "jobs"}</p></CardContent></Card>
             <Card><CardContent className="pt-4"><p className="text-xs text-muted-foreground">Total costs</p><p className="text-xl font-bold">{money(totals.costs)}</p><Flags estimated={totals.estimated} costMissing={totals.costMissing} /></CardContent></Card>
             <Card><CardContent className="pt-4"><p className="text-xs text-muted-foreground">Profit</p><p className="text-xl font-bold">{money(totals.profit)}</p><Flags estimated={totals.estimated} costMissing={totals.costMissing} /></CardContent></Card>
             <Card><CardContent className="pt-4"><p className="text-xs text-muted-foreground">Profit margin</p><p className="text-xl font-bold">{marginText(totals.margin)}</p></CardContent></Card>
@@ -224,27 +219,27 @@ export function AdminProfitTab({ onNavigateTab }: Props) {
               <CardContent className="pt-4">
                 <p className="text-xs text-muted-foreground">Jobs with missing or estimated costs</p>
                 <button type="button" className="min-h-11 text-left text-xl font-bold underline decoration-dotted underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={() => setList({ title: "Paid jobs with missing or estimated costs", note: "A missing cost is not counted as $0, so the real profit on these jobs is lower than shown.", jobs: flagged })}>
+                  onClick={() => setList({ title: "Jobs with missing or estimated costs", note: "A missing cost is not counted as $0, so the real profit on these jobs is lower than shown. Upcoming jobs always use estimated labor until the work is logged.", jobs: flagged })}>
                   {flagged.length} <span className="text-sm font-normal">of {totals.jobs} · see list</span>
                 </button>
               </CardContent>
             </Card>
           </div>
           {totals.costMissing > 0 && (
-            <p className="text-sm text-amber-500">Costs are incomplete on {totals.costMissing} paid {totals.costMissing === 1 ? "job" : "jobs"}. Missing costs are left out, not counted as $0, so real costs are higher and real profit is lower than shown.</p>
+            <p className="text-sm text-amber-500">Costs are incomplete on {totals.costMissing} {totals.costMissing === 1 ? "job" : "jobs"}. Missing costs are left out, not counted as $0, so real costs are higher and real profit is lower than shown.</p>
           )}
 
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-base">{goal ? `${GOAL_YEAR} goal` : `${year} so far`}</CardTitle>
-              <CardDescription>Jan 1 to {formatDay(today)}, paid jobs only. Not affected by the period above.</CardDescription>
+              <CardDescription>Jan 1 to {formatDay(today)}, every scheduled job that is not cancelled or a no-show. Not affected by the period above.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-5">
               {goal ? (
-                <><GoalRow name="Paid revenue" line={goal.revenue} /><GoalRow name="Profit" line={goal.profit} /></>
+                <><GoalRow name="Revenue" line={goal.revenue} /><GoalRow name="Profit" line={goal.profit} /></>
               ) : (
                 <div className="grid grid-cols-2 gap-4">
-                  <div><p className="text-xs text-muted-foreground">Paid revenue</p><p className="text-xl font-bold">{money(yearTotals.revenue)}</p></div>
+                  <div><p className="text-xs text-muted-foreground">Revenue</p><p className="text-xl font-bold">{money(yearTotals.revenue)}</p><p className="text-xs text-muted-foreground">Completed {money(yearTotals.revenueCompleted)} · Upcoming {money(yearTotals.revenueUpcoming)}</p></div>
                   <div><p className="text-xs text-muted-foreground">Profit</p><p className="text-xl font-bold">{money(yearTotals.profit)}</p></div>
                 </div>
               )}
@@ -273,7 +268,7 @@ export function AdminProfitTab({ onNavigateTab }: Props) {
                   <p className="font-medium">{job.customer} · {formatDay(job.date)}</p>
                   <Button variant="outline" size="sm" className="min-h-11 sm:min-h-9" onClick={() => openBooking(job.id)}>Open booking</Button>
                 </div>
-                <p className="text-muted-foreground">{job.service} · {job.vehicle} · {job.worker}{job.paid ? "" : " · marked unpaid"}</p>
+                <p className="text-muted-foreground">{job.service} · {job.vehicle} · {job.worker} · {job.stage === "completed" ? "Completed" : "Upcoming"}</p>
                 <Flags estimated={job.result.laborEstimated ? 1 : 0} costMissing={job.result.missing.length} />
                 {job.result.missing.length > 0 && <p className="text-muted-foreground">Missing: {job.result.missing.join("; ")}</p>}
               </li>

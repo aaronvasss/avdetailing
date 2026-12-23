@@ -1,5 +1,5 @@
+import { countsAsRevenue } from "./scheduled-revenue";
 import { bookingHourlyRate, type WorkerProfileLike } from "./worker-pay";
-import { OVERVIEW_PAID_STATUSES } from "./admin-overview";
 
 /** Admin-only job cost maths. "Not set" is always null, never 0. */
 export type TravelMode = "flat" | "per_mile";
@@ -14,7 +14,7 @@ export interface ProductCostRow { item_type: ProductCostType; item_id: string; p
 export interface JobProfitInput {
   booking: {
     status: string;
-    payment_status: string | null;
+    payment_status?: string | null;
     total_price: number | null;
     assigned_worker_id?: string | null;
     worker_pay_rate?: number | null;
@@ -43,7 +43,6 @@ export interface JobProfit {
   missing: string[];
 }
 
-const NOT_COUNTED = ["cancelled", "canceled", "no_show"];
 const cents = (v: unknown) => Math.round(Number(v || 0) * 100);
 const isSet = (v: unknown): v is number | string => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
 
@@ -75,11 +74,12 @@ export function resolveBookingProductCost(
 
 /** Revenue, costs and profit for one booking. Tips are never revenue. */
 export function jobProfit({ booking, workerProfile, productCost, addOns = [], travel, costs }: JobProfitInput): JobProfit {
-  if (NOT_COUNTED.includes(booking.status)) {
+  if (!countsAsRevenue(booking.status)) {
     return { counted: false, revenue: 0, laborCost: 0, laborEstimated: false, productCost: 0, travelCost: 0, extraExpense: 0, profit: 0, missing: [] };
   }
   const missing: string[] = [];
-  const revenue = OVERVIEW_PAID_STATUSES.includes(booking.payment_status || "") ? cents(booking.total_price) : 0;
+  // Scheduled revenue: the total price counts whatever the payment status says.
+  const revenue = cents(booking.total_price);
 
   let labor = 0; let laborEstimated = false;
   if (!booking.assigned_worker_id) missing.push("Labor: no worker assigned");

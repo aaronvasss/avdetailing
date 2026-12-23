@@ -30,7 +30,7 @@ export const ADMIN_TABS: AdminTab[] = [
   { id: "team-chat", label: "Team Chat", title: "Team Chat", description: "Message your team", adminOnly: true, section: "Team" },
   { id: "analytics", label: "Analytics", title: "Revenue Analytics", description: "Revenue trends, service popularity, and performance metrics", adminOnly: true, section: "Money" },
   { id: "analytics-summary", label: "Analytics Summary", title: "Analytics Summary", description: "The analytics view from the former account dashboard", adminOnly: true, section: "Money" },
-  { id: "profit", label: "Profit", title: "Profit", description: "Paid revenue, job costs and profit, with what is still missing or estimated", adminOnly: true, section: "Money" },
+  { id: "profit", label: "Profit", title: "Profit", description: "Scheduled revenue, job costs and profit, with what is still missing or estimated", adminOnly: true, section: "Money" },
   { id: "services", label: "Services", title: "Service & Pricing Control", description: "Edit service prices, durations, and enable/disable services", adminOnly: true, section: "Settings" },
   { id: "notifications", label: "Notifications", title: "Notifications Center", description: "Smart alerts for jobs, payments, quotes, and revenue", section: "Settings" },
   { id: "settings", label: "Business Settings", title: "Business Settings", description: "Manage phone numbers, emails, and business configuration", adminOnly: true, section: "Settings" },

@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { parseDateString } from "@/lib/time-format";
-import { overviewPeriods, overviewRevenue, overviewMonthTips, overviewCustomerCount, readOverviewRows, shiftOverviewDate } from "@/lib/admin-overview";
+import { revenueSplit, wholeDollars } from "@/lib/scheduled-revenue";
+import { overviewPeriods, overviewMonthTips, overviewCustomerCount, readOverviewRows, shiftOverviewDate } from "@/lib/admin-overview";
 import { toast } from "sonner";
 import { checkRecentNotification, logNotification } from "@/lib/notification-log";
 
@@ -55,7 +56,6 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
   const [loading, setLoading] = useState(true);
   const [activeMemberships, setActiveMemberships] = useState(0);
   const [totalCustomers, setTotalCustomers] = useState(0);
-  const [monthRevenue, setMonthRevenue] = useState(0);
   const [monthTips, setMonthTips] = useState(0);
   const [sendingBulk, setSendingBulk] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<{ current: number; total: number; skipped: number } | null>(null);
@@ -65,7 +65,6 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
     if (isAdmin) {
       fetchMemberships();
       fetchCustomerCount();
-      fetchMonthRevenue();
       fetchMonthTips();
     }
   }, []);
@@ -171,21 +170,6 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
     } catch { toast.error("Failed to load customer count"); }
   };
 
-  const fetchMonthRevenue = async () => {
-    const { monthStart, today } = overviewPeriods();
-    try {
-    const data = await readOverviewRows((from, to) => supabase
-      .from("bookings")
-      .select("scheduled_date, total_price, payment_status, status")
-      .gte("scheduled_date", monthStart)
-      .lte("scheduled_date", today)
-      .neq("status", "cancelled")
-      .in("payment_status", ["paid", "completed"])
-      .order("id").range(from, to));
-    setMonthRevenue(overviewRevenue(data, monthStart, today));
-    } catch { toast.error("Failed to load monthly revenue"); }
-  };
-
   const fetchMonthTips = async () => {
     const { monthStart, today, monthStartInstant, tomorrowInstant } = overviewPeriods();
     try {
@@ -234,7 +218,7 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
   };
 
   // Calculate KPIs
-  const { today: todayStr, weekStart, weekEnd } = overviewPeriods();
+  const { today: todayStr, weekStart, weekEnd, monthStart, monthEnd } = overviewPeriods();
   const today = parseDateString(todayStr);
   const todaysBookings = bookings.filter(b => b.scheduled_date === todayStr);
   const thisWeekBookings = bookings.filter(b => b.scheduled_date >= weekStart && b.scheduled_date <= weekEnd);
@@ -246,8 +230,10 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
   const cancelledBookings = bookings.filter(b => 
     b.status === "cancelled" && b.scheduled_date >= shiftOverviewDate(todayStr, -7)
   );
-  const todayRevenue = overviewRevenue(todaysBookings, todayStr, todayStr);
-  const weekRevenue = overviewRevenue(thisWeekBookings, weekStart, weekEnd);
+  // Scheduled revenue: the loaded list reaches back 30 days and has no end date, so it always covers this month.
+  const todayRevenue = revenueSplit(bookings, todayStr, todayStr);
+  const weekRevenue = revenueSplit(bookings, weekStart, weekEnd);
+  const monthRevenue = revenueSplit(bookings, monthStart, monthEnd);
 
 
   const unassignedUpcoming = bookings.filter(b =>
@@ -412,9 +398,9 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
             { value: todaysBookings.length, label: "Today", icon: Calendar, iconColor: "text-primary/50", cardClass: "bg-gradient-to-br from-primary/10 to-primary/5 border-primary/20", valueColor: "text-primary" },
             { value: thisWeekBookings.length, label: "This Week", icon: Clock, iconColor: "text-muted-foreground/50", cardClass: "", valueColor: "" },
             ...(isAdmin ? [
-              { value: `$${todayRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}`, label: "Today's Revenue", icon: DollarSign, iconColor: "text-green-500/50", cardClass: "bg-gradient-to-br from-green-500/10 to-green-500/5 border-green-500/20", valueColor: "text-green-600" },
-              { value: `$${weekRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}`, label: "This Week Revenue", icon: DollarSign, iconColor: "text-green-500/50", cardClass: "bg-gradient-to-br from-green-500/10 to-green-500/5 border-green-500/20", valueColor: "text-green-600" },
-              { value: `$${monthRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}`, label: "Revenue MTD", icon: DollarSign, iconColor: "text-green-500/50", cardClass: "bg-gradient-to-br from-green-500/10 to-green-500/5 border-green-500/20", valueColor: "text-green-600" },
+              { value: wholeDollars(todayRevenue.total), split: todayRevenue, label: "Today's Revenue", icon: DollarSign, iconColor: "text-green-500/50", cardClass: "bg-gradient-to-br from-green-500/10 to-green-500/5 border-green-500/20", valueColor: "text-green-600" },
+              { value: wholeDollars(weekRevenue.total), split: weekRevenue, label: "This Week Revenue", icon: DollarSign, iconColor: "text-green-500/50", cardClass: "bg-gradient-to-br from-green-500/10 to-green-500/5 border-green-500/20", valueColor: "text-green-600" },
+              { value: wholeDollars(monthRevenue.total), split: monthRevenue, label: "Revenue MTD", icon: DollarSign, iconColor: "text-green-500/50", cardClass: "bg-gradient-to-br from-green-500/10 to-green-500/5 border-green-500/20", valueColor: "text-green-600" },
               { value: activeMemberships, label: "Members", icon: CreditCard, iconColor: "text-blue-500/50", cardClass: "bg-gradient-to-br from-blue-500/10 to-blue-500/5 border-blue-500/20", valueColor: "text-blue-600" },
             ] : []),
             { value: pendingBookings.length, label: "Pending", icon: AlertCircle, iconColor: "text-yellow-500/50", cardClass: "bg-gradient-to-br from-yellow-500/10 to-yellow-500/5 border-yellow-500/20", valueColor: "text-yellow-600" },
@@ -422,11 +408,13 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
               { value: totalCustomers, label: "Customers", icon: UserCheck, iconColor: "text-muted-foreground/50", cardClass: "", valueColor: "" },
               { value: `$${monthTips.toLocaleString(undefined, { maximumFractionDigits: 0 })}`, label: "Tips MTD", icon: DollarSign, iconColor: "text-emerald-500/50", cardClass: "bg-gradient-to-br from-emerald-500/10 to-emerald-500/5 border-emerald-500/20", valueColor: "text-emerald-600" },
             ] : []),
-          ].map((card, idx, arr) => {
+          ].map((card: { value: string | number; label: string; icon: typeof Calendar; iconColor: string; cardClass: string; valueColor: string; split?: { completed: number; upcoming: number } }, idx, arr) => {
             const Icon = card.icon;
             const isLastOdd = idx === arr.length - 1 && arr.length % 2 !== 0;
             const fullLabels: Record<string, string> = {
-              "Revenue MTD": "Paid service revenue by appointment date, month-to-date in Central Time; excludes tips",
+              "Today's Revenue": "Every job scheduled today that is not cancelled or a no-show, at its total price without tips. Payment status is not used.",
+              "This Week Revenue": "Every job scheduled Monday to Sunday this week (Central Time) that is not cancelled or a no-show, at its total price without tips.",
+              "Revenue MTD": "Every job scheduled this calendar month (Central Time) that is not cancelled or a no-show, at its total price without tips: completed so far plus still upcoming.",
               "Members": "Active Membership Subscribers",
               "Customers": "Registered customers, excluding admin, staff, manager and worker roles",
               "Tips MTD": "Month-to-date in Central Time: paid tips by payment date, manual tips by appointment date; counted once per booking",
@@ -434,13 +422,19 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
             const tooltip = fullLabels[card.label];
             const cardEl = (
               <Card key={idx} className={`${card.cardClass} ${isLastOdd ? "col-span-2 md:col-span-1" : ""}`}>
-                <CardContent className="p-4 h-[80px] flex items-center">
+                <CardContent className="p-4 min-h-[80px] h-full flex items-center">
                   <div className="flex items-center justify-between w-full">
                     <div className="min-w-0">
                       <div className={`text-xl font-bold leading-tight ${card.valueColor}`}>{card.value}</div>
                       <div className="text-[11px] text-muted-foreground mt-0.5 truncate">{card.label}</div>
+                      {card.split && (
+                        <div className="mt-1 whitespace-nowrap text-[10px] leading-tight text-muted-foreground">
+                          <div>Completed {wholeDollars(card.split.completed)}</div>
+                          <div>Upcoming {wholeDollars(card.split.upcoming)}</div>
+                        </div>
+                      )}
                     </div>
-                    <Icon className={`h-6 w-6 flex-shrink-0 ml-2 ${card.iconColor}`} />
+                    {!card.split && <Icon className={`h-6 w-6 flex-shrink-0 ml-2 ${card.iconColor}`} />}
                   </div>
                 </CardContent>
               </Card>

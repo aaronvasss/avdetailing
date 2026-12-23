@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { overviewPeriods, overviewRevenue, overviewMonthTips, overviewCustomerCount, readOverviewRows } from '@/lib/admin-overview';
+import { revenueSplit } from '@/lib/scheduled-revenue';
+import { overviewPeriods, overviewMonthTips, overviewCustomerCount, readOverviewRows } from '@/lib/admin-overview';
 
 describe('admin Overview numbers', () => {
   const booking = (scheduled_date: string, total_price: number, payment_status = 'paid', status = 'completed') =>
@@ -7,27 +8,28 @@ describe('admin Overview numbers', () => {
 
   it('uses the Central day and Monday week when UTC is already Monday next month', () => {
     expect(overviewPeriods(new Date('2026-06-01T04:00:00Z'))).toEqual({
-      today: '2026-05-31', weekStart: '2026-05-25', weekEnd: '2026-05-31', monthStart: '2026-05-01',
+      today: '2026-05-31', weekStart: '2026-05-25', weekEnd: '2026-05-31', monthStart: '2026-05-01', monthEnd: '2026-05-31',
       monthStartInstant: '2026-05-01T05:00:00.000Z', tomorrowInstant: '2026-06-01T05:00:00.000Z',
     });
   });
   it('uses winter Central offsets and handles the year boundary', () => {
     expect(overviewPeriods(new Date('2027-01-01T05:00:00Z'))).toMatchObject({
-      today: '2026-12-31', monthStart: '2026-12-01', weekStart: '2026-12-28', weekEnd: '2027-01-03',
+      today: '2026-12-31', monthStart: '2026-12-01', monthEnd: '2026-12-31', weekStart: '2026-12-28', weekEnd: '2027-01-03',
       monthStartInstant: '2026-12-01T06:00:00.000Z', tomorrowInstant: '2027-01-01T06:00:00.000Z',
     });
   });
-  it('MTD revenue includes only paid service totals through today, never tips or earlier months', () => {
-    expect(overviewRevenue([
+  it('month revenue counts every scheduled job this month whatever its payment status, never tips, cancelled jobs or other months', () => {
+    const now = new Date('2026-12-20T18:00:00Z');
+    expect(revenueSplit([
       booking('2026-11-30', 999), booking('2026-12-01', 140.25), booking('2026-12-20', 200, 'completed'),
-      booking('2026-12-20', 800, 'unpaid'), booking('2026-12-20', 900, 'paid', 'cancelled'),
-      booking('2026-12-21', 1000),
-    ], '2026-12-01', '2026-12-20')).toBe(340.25);
+      booking('2026-12-20', 800, 'unpaid'), booking('2026-12-20', 900, 'paid', 'cancelled'), booking('2026-12-20', 700, 'unpaid', 'no_show'),
+      booking('2026-12-28', 1000, 'unpaid', 'confirmed'), booking('2027-01-01', 5000),
+    ], '2026-12-01', overviewPeriods(now).monthEnd, now)).toEqual({ completed: 1140.25, upcoming: 1000, total: 2140.25, jobs: 4 });
   });
   it('Today and This Week revenue classify date-only bookings without UTC shifts', () => {
     const bookings = [booking('2026-12-20', 10), booking('2026-12-21', 20), booking('2026-12-27', 30), booking('2026-12-28', 40)];
-    expect(overviewRevenue(bookings, '2026-12-21', '2026-12-21')).toBe(20);
-    expect(overviewRevenue(bookings, '2026-12-21', '2026-12-27')).toBe(50);
+    expect(revenueSplit(bookings, '2026-12-21', '2026-12-21').total).toBe(20);
+    expect(revenueSplit(bookings, '2026-12-21', '2026-12-27').total).toBe(50);
   });
   it('counts a tip stored in both sources only once and keeps manual-only tips', () => {
     expect(overviewMonthTips([{ booking_id: 'both', amount_cents: 2500, created_at: '2026-12-10T18:00:00Z' }], [

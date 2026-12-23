@@ -263,3 +263,6 @@
 - [x] Admin-only cost tables, product cost fields (Services), travel cost (Business Settings), extra expense/miles (booking edit), shared jobProfit helper + tests. 860 tests pass; mocked preview check passed.
 - [x] Profit page (Money > Profit): periods, cards, four breakdowns, 2027 goal, data health, CSV. 879 tests pass; mocked preview check at 1280/390 passed; no signed-in admin click-through.
 - [ ] Owner data clean-up before the numbers mean much: mark completed jobs paid, set product and travel costs, have workers log job time.
+
+## Revenue counting rule (2026-12-22)
+- [x] Overview, Analytics, Analytics Summary and Profit count every scheduled, non-cancelled, non-no-show job without tips, split into Completed and Upcoming. Calculation only; no data or payment status changed. Not published.

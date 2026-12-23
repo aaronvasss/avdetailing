@@ -56,8 +56,9 @@ describe('jobProfit', () => {
     expect(jobProfit({ ...allSet, booking: { ...booking, actual_duration_minutes: null, duration_minutes: null } }).missing).toEqual(['Labor: no job time recorded']);
   });
 
-  it('counts no revenue until the job is marked paid', () => {
-    expect(jobProfit({ ...allSet, booking: { ...booking, payment_status: 'unpaid' } })).toMatchObject({ revenue: 0, profit: -92.75 });
+  it('counts revenue and costs normally for a job still marked unpaid', () => {
+    expect(jobProfit({ ...allSet, booking: { ...booking, payment_status: 'unpaid' } })).toEqual(jobProfit(allSet));
+    expect(jobProfit({ ...allSet, booking: { ...booking, payment_status: 'unpaid' } }).revenue).toBe(300);
   });
 
   it.each(['cancelled', 'no_show'])('a %s job has no revenue, costs, profit or missing items', status => {

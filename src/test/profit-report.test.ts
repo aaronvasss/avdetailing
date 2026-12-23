@@ -20,30 +20,42 @@ const ctx: ProfitContext = {
 // a: paid, all costs known: 300 − (40 labor + 25 product + 10 travel + 5 extra) = 220
 // b: paid, no job time logged: labor estimated from 90 scheduled minutes = 30 → 200 − 65 = 135
 // c: paid RV, service has no product cost: 500 − (40 + 10) = 450, flagged "Cost missing"
-// d: completed but still marked unpaid; e: cancelled; f: confirmed and unpaid (not done yet)
+// d: completed but still marked unpaid: 1000 − 75 = 925, counted like any other job
+// e: cancelled; g: no-show; f: confirmed, unpaid and still upcoming on May 5: 300 − 75 = 225
 const rows = [
   row({ id: 'a' }),
   row({ id: 'b', scheduled_date: '2027-03-20', total_price: 200, vehicle_type: 'Truck', actual_duration_minutes: null, duration_minutes: 90 }),
   row({ id: 'c', scheduled_date: '2027-04-02', total_price: 500, service_id: 'rv', vehicle_type: null, services: { name: 'RV Detailing', category: 'rv' } }),
   row({ id: 'd', scheduled_date: '2027-03-25', total_price: 1000, payment_status: 'unpaid' }),
   row({ id: 'e', status: 'cancelled' }),
-  row({ id: 'f', status: 'confirmed', payment_status: 'unpaid' }),
+  row({ id: 'f', scheduled_date: '2027-05-05', scheduled_time: '09:00:00', status: 'confirmed', payment_status: 'unpaid' }),
+  row({ id: 'g', status: 'no_show' }),
 ];
-const jobs = buildProfitJobs(rows, ctx);
+// Noon Central on Apr 15, 2027.
+const now = new Date('2027-04-15T17:00:00Z');
+const jobs = buildProfitJobs(rows, ctx, now);
 
 describe('profit totals', () => {
-  it('adds paid revenue, costs, profit and margin for a small set of jobs', () => {
-    expect(profitTotals(jobs)).toEqual({ jobs: 3, revenue: 1000, costs: 195, profit: 805, margin: 80.5, estimated: 1, costMissing: 1 });
+  it('adds revenue, costs, profit and margin for every scheduled job', () => {
+    expect(profitTotals(jobs)).toEqual({
+      jobs: 5, revenue: 2300, revenueCompleted: 2000, revenueUpcoming: 300, costs: 345, profit: 1955, margin: 85, estimated: 1, costMissing: 1,
+    });
   });
 
-  it('leaves unpaid, cancelled and not-yet-done jobs out of revenue, costs and profit', () => {
-    expect(jobs.map(j => j.id)).toEqual(['a', 'b', 'c', 'd']);
-    expect(profitTotals(jobs.filter(j => j.id === 'd'))).toEqual({ jobs: 0, revenue: 0, costs: 0, profit: 0, margin: null, estimated: 0, costMissing: 0 });
+  it('counts unpaid and upcoming jobs normally and leaves cancelled and no-show jobs out', () => {
+    expect(jobs.map(j => [j.id, j.stage])).toEqual([['a', 'completed'], ['b', 'completed'], ['c', 'completed'], ['d', 'completed'], ['f', 'upcoming']]);
+    expect(profitTotals(jobs.filter(j => j.id === 'd'))).toMatchObject({ jobs: 1, revenue: 1000, costs: 75, profit: 925 });
+    expect(profitTotals(jobs.filter(j => j.id === 'f'))).toMatchObject({ jobs: 1, revenue: 300, revenueCompleted: 0, revenueUpcoming: 300, costs: 75, profit: 225 });
   });
 
-  it('counts the unpaid completed job in data health', () => {
+  it('a cancelled job drops out and comes back when restored', () => {
+    const total = (status: string) => profitTotals(buildProfitJobs([row({ id: 'a', status })], ctx, now)).revenue;
+    expect([total('confirmed'), total('cancelled'), total('no_show'), total('confirmed')]).toEqual([300, 0, 0, 300]);
+  });
+
+  it('no longer reports unpaid jobs in data health', () => {
     const health = profitDataHealth(jobs, ctx.travel);
-    expect(health.completedUnpaid.map(j => j.id)).toEqual(['d']);
+    expect(health).not.toHaveProperty('completedUnpaid');
     expect(health.estimatedLabor.map(j => j.id)).toEqual(['b']);
     expect(health.missingProduct.map(j => j.id)).toEqual(['c']);
     expect(health.travelSet).toBe(true);
@@ -69,9 +81,9 @@ describe('profit totals', () => {
   });
 
   it('breaks down by month, vehicle type and worker', () => {
-    expect(groupProfit(jobs, monthKey, 'key').map(g => [g.key, g.jobs, g.revenue, g.profit])).toEqual([['2027-03', 2, 500, 355], ['2027-04', 1, 500, 450]]);
+    expect(groupProfit(jobs, monthKey, 'key').map(g => [g.key, g.jobs, g.revenue, g.profit])).toEqual([['2027-03', 3, 1500, 1280], ['2027-04', 1, 500, 450], ['2027-05', 1, 300, 225]]);
     expect(groupProfit(jobs, j => j.vehicle).map(g => g.key).sort()).toEqual(['Car', 'RV', 'Truck']);
-    expect(groupProfit(jobs, j => j.worker)).toEqual([expect.objectContaining({ key: 'Alex Vasquez', jobs: 3, revenue: 1000 })]);
+    expect(groupProfit(jobs, j => j.worker)).toEqual([expect.objectContaining({ key: 'Alex Vasquez', jobs: 5, revenue: 2300 })]);
     expect(inPeriod(jobs, '2027-03-01', '2027-03-31').map(j => j.id)).toEqual(['a', 'b', 'd']);
   });
 
@@ -117,6 +129,9 @@ describe('periods use Central Time', () => {
     expect(profitPeriod('month', now)).toEqual({ from: '2026-12-01', to: '2026-12-31' });
     expect(profitPeriod('last-month', now)).toEqual({ from: '2026-11-01', to: '2026-11-30' });
     expect(profitPeriod('ytd', now)).toEqual({ from: '2026-01-01', to: '2026-12-31' });
+    // This month runs to its last day so upcoming jobs are included; year to date stops today.
+    expect(profitPeriod('month', new Date('2027-02-10T18:00:00Z'))).toEqual({ from: '2027-02-01', to: '2027-02-28' });
+    expect(profitPeriod('ytd', new Date('2027-02-10T18:00:00Z'))).toEqual({ from: '2027-01-01', to: '2027-02-10' });
     expect(profitPeriod('last-month', new Date('2027-01-15T18:00:00Z'))).toEqual({ from: '2026-12-01', to: '2026-12-31' });
   });
   it('uses a valid custom range and falls back to this month otherwise', () => {
@@ -127,16 +142,16 @@ describe('periods use Central Time', () => {
 });
 
 describe('CSV export', () => {
-  const csv = profitCsv({ from: '2027-03-01', to: '2027-04-30' }, [...jobs.slice(0, 3), ...buildProfitJobs([row({ id: 'z', guest_name: '=HYPERLINK("x")', payment_status: 'unpaid' })], ctx)]);
+  const csv = profitCsv({ from: '2027-03-01', to: '2027-04-30' }, [...jobs.slice(0, 3), ...buildProfitJobs([row({ id: 'z', guest_name: '=HYPERLINK("x")', payment_status: 'unpaid' })], ctx, now)]);
   it('exports the totals, each breakdown and every job with its flags', () => {
-    expect(csv).toContain('"All paid jobs","3","1000.00","195.00","805.00","80.5","1","1"');
+    expect(csv).toContain('"All scheduled jobs","4","1300.00","1300.00","0.00","270.00","1030.00","79.2","1","1"');
     for (const title of ['By month', 'By service', 'By vehicle type', 'By worker']) expect(csv).toContain(`"${title}"`);
-    expect(csv).toContain('"March 2027","2","500.00","145.00","355.00","71.0","1","0"');
+    expect(csv).toContain('"March 2027","3","800.00","800.00","0.00","220.00","580.00","72.5","1","0"');
     expect(csv).toContain('"Product cost for the service"');
   });
-  it('leaves profit empty for an unpaid job and neutralizes spreadsheet formulas', () => {
+  it('counts an unpaid job normally and neutralizes spreadsheet formulas', () => {
     const line = csv.split('\n').find(l => l.includes('HYPERLINK'))!;
     expect(line).toContain(`"'=HYPERLINK(""x"")"`);
-    expect(line).toContain('"No","0.00","40.00","No","25.00","10.00","0.00",""');
+    expect(line).toContain('"Completed","300.00","40.00","No","25.00","10.00","0.00","225.00"');
   });
 });

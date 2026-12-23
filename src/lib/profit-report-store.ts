@@ -7,7 +7,7 @@ import type { ProfitBookingRow, ProfitContext } from "./profit-report";
 export async function fetchProfitData(from: string, to: string): Promise<{ rows: ProfitBookingRow[]; ctx: ProfitContext }> {
   const [rows, costRows, packagesRes, workerRes, productCosts, travel] = await Promise.all([
     readOverviewRows<ProfitBookingRow>((a, b) => supabase.from("bookings")
-      .select("id, scheduled_date, status, payment_status, total_price, subtotal, service_id, vehicle_type, boat_type, aircraft_type, assigned_worker_id, worker_pay_rate, actual_duration_minutes, duration_minutes, guest_name, services(name, category), booking_add_ons(add_on_id, name)")
+      .select("id, scheduled_date, scheduled_time, status, payment_status, total_price, subtotal, service_id, vehicle_type, boat_type, aircraft_type, assigned_worker_id, worker_pay_rate, actual_duration_minutes, duration_minutes, guest_name, services(name, category), booking_add_ons(add_on_id, name)")
       .gte("scheduled_date", from).lte("scheduled_date", to).order("scheduled_date").order("id").range(a, b) as any),
     readOverviewRows<{ booking_id: string; travel_miles: number | null; extra_expense: number | null }>((a, b) => supabase.from("booking_costs")
       .select("booking_id, travel_miles, extra_expense").order("booking_id").range(a, b)),

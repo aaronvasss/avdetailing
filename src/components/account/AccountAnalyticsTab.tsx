@@ -24,9 +24,12 @@ import {
   startOfYear, eachDayOfInterval, parseISO, differenceInDays,
 } from "date-fns";
 
+import { countsAsRevenue, revenueSplit, revenueSplitText } from "@/lib/scheduled-revenue";
+
 interface Booking {
   id: string;
   scheduled_date: string;
+  scheduled_time?: string | null;
   total_price: number | null;
   subtotal: number | null;
   add_ons_total: number | null;
@@ -80,7 +83,7 @@ export function AccountAnalyticsTab() {
       const [bookingsRes, membershipsRes, clientsRes, settingsRes, reviewSmsRes] = await Promise.all([
         supabase
           .from("bookings")
-          .select("id, scheduled_date, total_price, subtotal, add_ons_total, tip_amount, status, payment_status, payment_method, created_at, guest_email, guest_name, user_id, client_id, services (name, category)")
+          .select("id, scheduled_date, scheduled_time, total_price, subtotal, add_ons_total, tip_amount, status, payment_status, payment_method, created_at, guest_email, guest_name, user_id, client_id, services (name, category)")
           .order("scheduled_date", { ascending: true }),
         supabase.from("customer_memberships").select("id, status, membership_plans (name, price)"),
         supabase.from("clients").select("id, created_at", { count: "exact" }),
@@ -132,7 +135,8 @@ export function AccountAnalyticsTab() {
   };
 
   const filtered = useMemo(() => bookings.filter(inRange), [bookings, rangeStart, rangeEnd]);
-  const isRevenue = (b: Booking) => ["completed", "confirmed"].includes(b.status);
+  // Every scheduled booking counts; only cancelled and no-show jobs are left out. Payment status is not used.
+  const isRevenue = (b: Booking) => countsAsRevenue(b.status);
 
   // KPIs based on filtered range
   const completed = filtered.filter(b => b.status === "completed");
@@ -141,6 +145,7 @@ export function AccountAnalyticsTab() {
   const revenueBookings = filtered.filter(isRevenue);
 
   const totalRevenue = revenueBookings.reduce((s, b) => s + (b.total_price || 0), 0);
+  const totalSplit = revenueSplit(revenueBookings);
   const totalTips = revenueBookings.reduce((s, b) => s + (b.tip_amount || 0), 0);
   const totalAddOns = revenueBookings.reduce((s, b) => s + (b.add_ons_total || 0), 0);
   const avgTicket = revenueBookings.length ? totalRevenue / revenueBookings.length : 0;
@@ -363,8 +368,8 @@ export function AccountAnalyticsTab() {
 
       {/* KPI Row 1 - Revenue */}
       <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
-        <Kpi title="Total Revenue" icon={DollarSign} value={`$${totalRevenue.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} sub={revChangePct !== null ? `${revChangePct >= 0 ? "▲" : "▼"} ${Math.abs(revChangePct).toFixed(1)}% vs prior period` : "vs prior: n/a"} />
-        <Kpi title="Avg Ticket" icon={TrendingUp} value={`$${avgTicket.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} sub={`${revenueBookings.length} paid jobs`} />
+        <Kpi title="Total Revenue" icon={DollarSign} value={`$${totalRevenue.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} sub={`${revenueSplitText(totalSplit)} · ${revChangePct !== null ? `${revChangePct >= 0 ? "▲" : "▼"} ${Math.abs(revChangePct).toFixed(1)}% vs prior period` : "vs prior: n/a"}`} />
+        <Kpi title="Avg Ticket" icon={TrendingUp} value={`$${avgTicket.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} sub={`${revenueBookings.length} scheduled jobs`} />
         <Kpi title="Tips Collected" icon={Award} value={`$${totalTips.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} />
         <Kpi title="Add-Ons Revenue" icon={DollarSign} value={`$${totalAddOns.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} />
       </div>

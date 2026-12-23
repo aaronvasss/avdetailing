@@ -1,5 +1,6 @@
 import { centralCalendarDate } from '../../supabase/functions/_shared/appointment-calendar';
-import { OVERVIEW_PAID_STATUSES, shiftOverviewDate } from './admin-overview';
+import { monthEndOf, shiftOverviewDate } from './admin-overview';
+import { revenueStage, type RevenueStage } from './scheduled-revenue';
 import { csvCell } from './csv-cell';
 import { jobProfit, resolveBookingProductCost, type JobProfit, type ProductCostRow, type TravelSettings } from './job-costs';
 import type { WorkerProfileLike } from './worker-pay';
@@ -23,11 +24,12 @@ export function profitPeriod(kind: ProfitPeriodKind, now = new Date(), custom?: 
   if (kind === 'custom' && custom?.from && custom?.to && DAY.test(custom.from) && DAY.test(custom.to) && custom.from <= custom.to) {
     return { from: custom.from, to: custom.to };
   }
-  return { from: monthStart, to: today };
+  // This month runs to its last day so jobs still on the schedule show as upcoming.
+  return { from: monthStart, to: monthEndOf(today) };
 }
 
 export interface ProfitBookingRow {
-  id: string; scheduled_date: string; status: string; payment_status: string | null;
+  id: string; scheduled_date: string; scheduled_time?: string | null; status: string; payment_status?: string | null;
   total_price: number | null; subtotal: number | null; service_id: string;
   vehicle_type: string | null; boat_type?: string | null; aircraft_type?: string | null;
   assigned_worker_id: string | null; worker_pay_rate: number | null;
@@ -46,9 +48,8 @@ export interface ProfitContext {
 }
 export interface ProfitJob {
   id: string; date: string; customer: string; service: string; vehicle: string; worker: string;
-  completed: boolean;
-  /** Only paid jobs are in the revenue, cost and profit totals. */
-  paid: boolean;
+  /** Completed: marked completed or already started. Upcoming: still on the schedule. */
+  stage: RevenueStage;
   result: JobProfit;
 }
 
@@ -65,8 +66,8 @@ export function vehicleGroup(row: Pick<ProfitBookingRow, 'vehicle_type' | 'boat_
   return 'Not recorded';
 }
 
-/** Jobs that belong in the report: completed or paid, never cancelled or no-show. */
-export function buildProfitJobs(rows: ProfitBookingRow[], ctx: ProfitContext): ProfitJob[] {
+/** Jobs that belong in the report: every scheduled booking, never cancelled or no-show. Payment status is not used. */
+export function buildProfitJobs(rows: ProfitBookingRow[], ctx: ProfitContext, now = new Date()): ProfitJob[] {
   const jobs: ProfitJob[] = [];
   for (const row of rows) {
     const addOnCost = (id: string | null) => ctx.productCosts.find(c => c.item_type === 'add_on' && c.item_id === id)?.product_cost ?? null;
@@ -77,14 +78,12 @@ export function buildProfitJobs(rows: ProfitBookingRow[], ctx: ProfitContext): P
       addOns: (row.booking_add_ons || []).map(a => ({ name: a.name, productCost: addOnCost(a.add_on_id) })),
       travel: ctx.travel, costs: ctx.bookingCosts[row.id] ?? null,
     });
-    const paid = OVERVIEW_PAID_STATUSES.includes(row.payment_status || '');
-    const completed = row.status === 'completed';
-    if (!result.counted || (!paid && !completed)) continue;
+    if (!result.counted) continue;
     jobs.push({
       id: row.id, date: row.scheduled_date, customer: row.guest_name || 'Customer',
       service: row.services?.name || 'Service not recorded', vehicle: vehicleGroup(row),
       worker: row.assigned_worker_id ? ctx.workerNames[row.assigned_worker_id] || 'Unknown worker' : 'Unassigned',
-      completed, paid, result,
+      stage: revenueStage(row, now), result,
     });
   }
   return jobs;
@@ -96,6 +95,8 @@ const jobCosts = (r: JobProfit) => Math.round((r.laborCost + r.productCost + r.t
 
 export interface ProfitTotals {
   jobs: number; revenue: number;
+  /** revenue = revenueCompleted + revenueUpcoming. */
+  revenueCompleted: number; revenueUpcoming: number;
   /** Known costs only. When costMissing > 0 the real costs are higher and the real profit lower. */
   costs: number; profit: number;
   /** null when there is no revenue to divide by. */
@@ -103,23 +104,26 @@ export interface ProfitTotals {
   estimated: number; costMissing: number;
 }
 
-/** Totals over paid jobs. Unpaid jobs add nothing here; they are reported by profitDataHealth. */
+/** Totals over every scheduled job, completed and upcoming alike. */
 export function profitTotals(jobs: ProfitJob[]): ProfitTotals {
-  const paid = jobs.filter(j => j.paid);
-  const revenue = paid.reduce((sum, j) => sum + Math.round(j.result.revenue * 100), 0);
-  const costs = paid.reduce((sum, j) => sum + jobCosts(j.result), 0);
+  const sum = (list: ProfitJob[]) => list.reduce((total, j) => total + Math.round(j.result.revenue * 100), 0);
+  const completed = sum(jobs.filter(j => j.stage === 'completed'));
+  const upcoming = sum(jobs.filter(j => j.stage === 'upcoming'));
+  const revenue = completed + upcoming;
+  const costs = jobs.reduce((total, j) => total + jobCosts(j.result), 0);
   return {
-    jobs: paid.length, revenue: revenue / 100, costs: costs / 100, profit: (revenue - costs) / 100,
+    jobs: jobs.length, revenue: revenue / 100, revenueCompleted: completed / 100, revenueUpcoming: upcoming / 100,
+    costs: costs / 100, profit: (revenue - costs) / 100,
     margin: revenue > 0 ? Math.round(((revenue - costs) / revenue) * 1000) / 10 : null,
-    estimated: paid.filter(j => j.result.laborEstimated).length,
-    costMissing: paid.filter(j => j.result.missing.length > 0).length,
+    estimated: jobs.filter(j => j.result.laborEstimated).length,
+    costMissing: jobs.filter(j => j.result.missing.length > 0).length,
   };
 }
 
 export type ProfitGroup = ProfitTotals & { key: string };
 export function groupProfit(jobs: ProfitJob[], keyOf: (job: ProfitJob) => string, order: 'key' | 'revenue' = 'revenue'): ProfitGroup[] {
   const groups = new Map<string, ProfitJob[]>();
-  for (const job of jobs.filter(j => j.paid)) groups.set(keyOf(job), [...(groups.get(keyOf(job)) || []), job]);
+  for (const job of jobs) groups.set(keyOf(job), [...(groups.get(keyOf(job)) || []), job]);
   const rows = [...groups].map(([key, list]) => ({ key, ...profitTotals(list) }));
   return rows.sort((a, b) => order === 'key' ? a.key.localeCompare(b.key) : b.revenue - a.revenue || a.key.localeCompare(b.key));
 }
@@ -129,7 +133,8 @@ export function monthLabel(key: string): string {
 }
 
 export interface ProfitDataHealth {
-  completedUnpaid: ProfitJob[]; estimatedLabor: ProfitJob[]; missingLabor: ProfitJob[];
+  /** Jobs that already happened without logged job time; upcoming jobs cannot have any yet. */
+  estimatedLabor: ProfitJob[]; missingLabor: ProfitJob[];
   missingProduct: ProfitJob[]; missingMiles: ProfitJob[];
   travelMode: 'flat' | 'per_mile'; travelSet: boolean;
 }
@@ -137,8 +142,7 @@ export function profitDataHealth(jobs: ProfitJob[], travel: TravelSettings | nul
   const has = (job: ProfitJob, start: string) => job.result.missing.some(m => m.startsWith(start));
   const travelMode = travel?.travel_mode === 'per_mile' ? 'per_mile' : 'flat';
   return {
-    completedUnpaid: jobs.filter(j => j.completed && !j.paid),
-    estimatedLabor: jobs.filter(j => j.result.laborEstimated),
+    estimatedLabor: jobs.filter(j => j.stage === 'completed' && j.result.laborEstimated),
     missingLabor: jobs.filter(j => has(j, 'Labor')),
     missingProduct: jobs.filter(j => has(j, 'Product cost')),
     missingMiles: jobs.filter(j => has(j, 'Miles')),
@@ -182,12 +186,13 @@ export function costNote(t: { estimated: number; costMissing: number }): string 
 export function profitCsv(period: { from: string; to: string }, jobs: ProfitJob[]): string {
   const row = (cells: unknown[]) => cells.map(csvCell).join(',');
   const totals = profitTotals(jobs);
-  const amounts = (t: ProfitTotals) => [t.jobs, t.revenue.toFixed(2), t.costs.toFixed(2), t.profit.toFixed(2), t.margin == null ? '' : t.margin.toFixed(1), t.estimated, t.costMissing];
-  const head = ['Paid jobs', 'Paid revenue (no tips)', 'Known costs', 'Profit', 'Margin %', 'Jobs with estimated labor', 'Jobs with a cost missing'];
+  const amounts = (t: ProfitTotals) => [t.jobs, t.revenue.toFixed(2), t.revenueCompleted.toFixed(2), t.revenueUpcoming.toFixed(2), t.costs.toFixed(2), t.profit.toFixed(2), t.margin == null ? '' : t.margin.toFixed(1), t.estimated, t.costMissing];
+  const head = ['Jobs', 'Revenue (no tips)', 'Completed revenue', 'Upcoming revenue', 'Known costs', 'Profit', 'Margin %', 'Jobs with estimated labor', 'Jobs with a cost missing'];
   const lines = [
     row(['AV Detailing profit report', `${period.from} to ${period.to}`, 'Central Time']),
+    row(['Revenue is every scheduled job that is not cancelled or a no-show, at its total price without tips, whatever its payment status.']),
     row(['Missing costs are not counted as $0: where a cost is missing, real costs are higher and real profit is lower.']),
-    '', row(['Summary', ...head]), row(['All paid jobs', ...amounts(totals)]),
+    '', row(['Summary', ...head]), row(['All scheduled jobs', ...amounts(totals)]),
   ];
   const sections: [string, ProfitGroup[], (key: string) => string][] = [
     ['By month', groupProfit(jobs, monthKey, 'key'), monthLabel], ['By service', groupProfit(jobs, j => j.service), k => k],
@@ -197,11 +202,11 @@ export function profitCsv(period: { from: string; to: string }, jobs: ProfitJob[
     lines.push('', row([title, ...head]));
     for (const g of groups) lines.push(row([label(g.key), ...amounts(g)]));
   }
-  lines.push('', row(['Jobs', 'Date', 'Customer', 'Service', 'Vehicle type', 'Worker', 'Marked paid', 'Revenue', 'Labor', 'Labor estimated', 'Product', 'Travel', 'Extra expense', 'Profit', 'Missing']));
+  lines.push('', row(['Jobs', 'Date', 'Customer', 'Service', 'Vehicle type', 'Worker', 'Completed or upcoming', 'Revenue', 'Labor', 'Labor estimated', 'Product', 'Travel', 'Extra expense', 'Profit', 'Missing']));
   for (const j of [...jobs].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))) {
     const r = j.result;
-    lines.push(row(['', j.date, j.customer, j.service, j.vehicle, j.worker, j.paid ? 'Yes' : 'No', r.revenue.toFixed(2), r.laborCost.toFixed(2),
-      r.laborEstimated ? 'Yes' : 'No', r.productCost.toFixed(2), r.travelCost.toFixed(2), r.extraExpense.toFixed(2), j.paid ? r.profit.toFixed(2) : '', r.missing.join('; ')]));
+    lines.push(row(['', j.date, j.customer, j.service, j.vehicle, j.worker, j.stage === 'completed' ? 'Completed' : 'Upcoming', r.revenue.toFixed(2), r.laborCost.toFixed(2),
+      r.laborEstimated ? 'Yes' : 'No', r.productCost.toFixed(2), r.travelCost.toFixed(2), r.extraExpense.toFixed(2), r.profit.toFixed(2), r.missing.join('; ')]));
   }
   return lines.join('\n');
 }

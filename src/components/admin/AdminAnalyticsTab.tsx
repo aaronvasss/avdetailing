@@ -3,6 +3,7 @@ import { csvCell } from "@/lib/csv-cell";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
+import { countsAsRevenue, revenueSplit, revenueSplitText } from "@/lib/scheduled-revenue";
 import { format, subDays, startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInterval, eachWeekOfInterval, eachMonthOfInterval, subMonths, parseISO, startOfYear, differenceInMinutes, differenceInDays } from "date-fns";
 import { Loader2, TrendingUp, DollarSign, BarChart3, PieChart, CreditCard, Banknote, Users, AlertTriangle, Wrench, Crown, Star, ChevronDown, ChevronUp, Calendar as CalendarIcon, Download, ArrowLeft } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -107,14 +108,15 @@ export function AdminAnalyticsTab({ isAdmin }: AdminAnalyticsTabProps) {
   const [rangePreset, setRangePreset] = useState<RangePreset>("month");
   const [dateRange, setDateRange] = useState<DateRange>({
     from: startOfMonth(new Date()),
-    to: new Date(),
+    to: endOfMonth(new Date()),
   });
 
   const applyPreset = (p: RangePreset) => {
     setRangePreset(p);
     const now = new Date();
-    if (p === "week") setDateRange({ from: startOfWeek(now), to: now });
-    else if (p === "month") setDateRange({ from: startOfMonth(now), to: now });
+    // Week and month run to their last day so jobs still on the schedule count as upcoming revenue.
+    if (p === "week") setDateRange({ from: startOfWeek(now), to: endOfWeek(now) });
+    else if (p === "month") setDateRange({ from: startOfMonth(now), to: endOfMonth(now) });
     else if (p === "30d") setDateRange({ from: subDays(now, 30), to: now });
     else if (p === "90d") setDateRange({ from: subDays(now, 90), to: now });
     else if (p === "year") setDateRange({ from: startOfYear(now), to: now });
@@ -265,10 +267,10 @@ export function AdminAnalyticsTab({ isAdmin }: AdminAnalyticsTabProps) {
   };
 
 
-  // Only count bookings where payment has actually been collected
-  const isPaidBooking = (b: Booking) => 
-    b.status !== "cancelled" && 
-    ["paid", "completed"].includes(b.payment_status || "");
+  // Revenue: every scheduled booking that is not cancelled or a no-show; payment status is not used.
+  const isPaidBooking = (b: Booking) => countsAsRevenue(b.status);
+  // Only the payment-method cards still look at what was actually collected.
+  const isCollected = (b: Booking) => isPaidBooking(b) && ["paid", "completed"].includes(b.payment_status || "");
 
   // Calculate revenue trends based on time range
   const getRevenueTrends = () => {
@@ -377,7 +379,7 @@ export function AdminAnalyticsTab({ isAdmin }: AdminAnalyticsTabProps) {
       .sort((a, b) => b.value - a.value);
   };
 
-  // Calculate KPIs — only count actually-paid bookings
+  // Calculate KPIs from scheduled revenue
   const allBookings = bookings;
   const paidBookings = bookings.filter(isPaidBooking);
   const noShowBookings = bookings.filter(b => b.status === "no_show");
@@ -385,11 +387,13 @@ export function AdminAnalyticsTab({ isAdmin }: AdminAnalyticsTabProps) {
   const cancelledLostRevenue = cancelledBookings.reduce((sum, b) => sum + (b.total_price || 0), 0);
   const totalRevenue = paidBookings.reduce((sum, b) => sum + (b.total_price || 0), 0);
   const totalBookings = paidBookings.length;
+  const totalSplit = revenueSplit(paidBookings);
   const avgTicketValue = totalBookings > 0 ? totalRevenue / totalBookings : 0;
   
   // Payment method breakdown
-  const onlinePayments = paidBookings.filter(b => b.payment_method === "online");
-  const inPersonPayments = paidBookings.filter(b => b.payment_method !== "online");
+  const collectedBookings = bookings.filter(isCollected);
+  const onlinePayments = collectedBookings.filter(b => b.payment_method === "online");
+  const inPersonPayments = collectedBookings.filter(b => b.payment_method !== "online");
   const onlineRevenue = onlinePayments.reduce((sum, b) => sum + (b.total_price || 0), 0);
   const inPersonRevenue = inPersonPayments.reduce((sum, b) => sum + (b.total_price || 0), 0);
   
@@ -411,6 +415,7 @@ export function AdminAnalyticsTab({ isAdmin }: AdminAnalyticsTabProps) {
     parseISO(b.scheduled_date) >= thisMonthStart
   );
   const thisMonthRevenue = thisMonthBookings.reduce((sum, b) => sum + (b.total_price || 0), 0);
+  const thisMonthSplit = revenueSplit(thisMonthBookings);
 
   // Last month stats for comparison
   const lastMonthStart = startOfMonth(subMonths(new Date(), 1));
@@ -734,7 +739,7 @@ export function AdminAnalyticsTab({ isAdmin }: AdminAnalyticsTabProps) {
         <TabsContent value="overview" className="space-y-6 mt-4">
       {/* Exclusion notice */}
       <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-        💡 Cancelled bookings are <strong className="text-foreground">excluded</strong> from revenue and active counts. They remain visible under Bookings → Cancelled for your records.
+        💡 Revenue counts every scheduled job at its total price without tips, whatever its payment status. Cancelled and no-show bookings are <strong className="text-foreground">excluded</strong> from revenue and active counts. They remain visible under Bookings → Cancelled for your records.
       </div>
 
       {/* KPI Cards - Row 1 */}
@@ -748,8 +753,9 @@ export function AdminAnalyticsTab({ isAdmin }: AdminAnalyticsTabProps) {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">${totalRevenue.toLocaleString()}</div>
+            <p className="text-xs text-muted-foreground">{revenueSplitText(totalSplit)}</p>
             <p className="text-xs text-muted-foreground">
-              {totalBookings} completed bookings
+              {totalBookings} scheduled jobs
             </p>
           </CardContent>
         </Card>
@@ -761,6 +767,7 @@ export function AdminAnalyticsTab({ isAdmin }: AdminAnalyticsTabProps) {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">${thisMonthRevenue.toLocaleString()}</div>
+            <p className="text-xs text-muted-foreground">{revenueSplitText(thisMonthSplit)}</p>
             <p className="text-xs text-muted-foreground">
               {revenueGrowth !== "N/A" ? (
                 <span className={Number(revenueGrowth) >= 0 ? "text-green-600" : "text-red-600"}>

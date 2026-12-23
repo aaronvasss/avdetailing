@@ -1,12 +1,16 @@
 import { appointmentInstant, centralCalendarDate } from '../../supabase/functions/_shared/appointment-calendar';
 
-export const OVERVIEW_PAID_STATUSES = ['paid', 'completed'];
-
 /** Calendar arithmetic on date-only values, never in the viewer's timezone. */
 export function shiftOverviewDate(day: string, days: number): string {
   const date = new Date(`${day}T12:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
+}
+
+/** Last calendar day of the month that holds this date-only value. */
+export function monthEndOf(day: string): string {
+  const [year, month] = day.split('-').map(Number);
+  return `${day.slice(0, 7)}-${String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, '0')}`;
 }
 
 export function overviewPeriods(now = new Date()) {
@@ -15,17 +19,10 @@ export function overviewPeriods(now = new Date()) {
   const weekStart = shiftOverviewDate(today, -((weekday + 6) % 7));
   const monthStart = `${today.slice(0, 7)}-01`;
   return {
-    today, weekStart, weekEnd: shiftOverviewDate(weekStart, 6), monthStart,
+    today, weekStart, weekEnd: shiftOverviewDate(weekStart, 6), monthStart, monthEnd: monthEndOf(today),
     monthStartInstant: appointmentInstant(monthStart, '00:00').toISOString(),
     tomorrowInstant: appointmentInstant(shiftOverviewDate(today, 1), '00:00').toISOString(),
   };
-}
-
-type RevenueBooking = { scheduled_date: string; status: string; payment_status: string | null; total_price: number | null };
-export function overviewRevenue(bookings: RevenueBooking[], start: string, end: string): number {
-  return bookings.filter(b => b.scheduled_date >= start && b.scheduled_date <= end &&
-    b.status !== 'cancelled' && OVERVIEW_PAID_STATUSES.includes(b.payment_status || ''))
-    .reduce((cents, b) => cents + Math.round(Number(b.total_price || 0) * 100), 0) / 100;
 }
 
 type TipPayment = { booking_id: string | null; amount_cents: number | null; created_at: string | null };
