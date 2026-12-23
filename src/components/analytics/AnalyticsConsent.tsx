@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ANALYTICS_PREFERENCE_KEY, readAnalyticsPreference, type AnalyticsPreference } from "@/lib/analytics-policy";
 import { AnalyticsRuntime, browserAnalyticsPort, observeAnalyticsNavigation } from "@/lib/analytics-runtime";
 import { contactMethod, type MeasurementEvent } from "@/lib/analytics-events";
+import { AdConversionsContext, AdMeasurementPrompt, useAdMeasurement } from "./AdMeasurement";
 
 const ConsentContext = createContext<{ openSettings: () => void; track: (event: MeasurementEvent | null, occurrence: object) => void } | null>(null);
 const ignoreMeasurement = () => {};
@@ -16,7 +17,7 @@ export function AnalyticsSettingsControl() {
   const context = useContext(ConsentContext);
   if (!context) return null;
   return <Button variant="link" className="h-auto p-0 text-muted-foreground whitespace-normal" onClick={context.openSettings}>
-    Analytics settings
+    Privacy settings
   </Button>;
 }
 
@@ -27,6 +28,10 @@ export function AnalyticsConsentProvider({ children }: { children: ReactNode }) 
   const [preference, setPreference] = useState<AnalyticsPreference>("unset");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const runtime = useRef<AnalyticsRuntime | null>(null);
+  // Advertising is its own choice: accepting analytics never permits ad measurement.
+  const ads = useAdMeasurement(location.pathname);
+  const adStatus = ads.gpc ? "Off (your browser sends a Global Privacy Control signal)"
+    : ads.choice === "accepted" ? "Allowed" : ads.choice === "declined" ? "Declined" : "Not chosen";
 
   useEffect(() => {
     const controller = new AnalyticsRuntime(browserAnalyticsPort());
@@ -74,16 +79,26 @@ export function AnalyticsConsentProvider({ children }: { children: ReactNode }) 
 
   return <ConsentContext.Provider value={{ openSettings: () => setSettingsOpen(true),
     track: (event, occurrence) => runtime.current?.track(event, occurrence) }}>
-    {children}
+    <AdConversionsContext.Provider value={ads.conversions}>{children}</AdConversionsContext.Provider>
+    {ads.promptVisible && !settingsOpen && <AdMeasurementPrompt pathname={location.pathname} onChoose={ads.choose} />}
     <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
       <DialogContent className="w-[calc(100%-2rem)] max-w-md rounded-md">
         <DialogHeader>
-          <DialogTitle>Optional analytics</DialogTitle>
+          <DialogTitle>Privacy settings</DialogTitle>
           <DialogDescription>Choose whether Google Analytics may measure visits to public pages. You can change this preference anytime.</DialogDescription>
         </DialogHeader>
         <p className="text-sm text-muted-foreground">Current preference: {preference === "accepted" ? "Accepted" : preference === "declined" ? "Declined" : "Not chosen"}</p>
         <p className="text-sm text-muted-foreground">Declining stops future collection; it does not remove visits already measured.</p>
         {actions}
+        <div className="space-y-3 border-t border-border pt-4">
+          <h3 className="text-sm font-semibold">ChatGPT ad measurement</h3>
+          <p className="text-sm text-muted-foreground">Choose whether OpenAI's measurement tool may record that a booking request or payment happened on this site. We never send your name, contact details or vehicle.</p>
+          <p className="text-sm text-muted-foreground">Current ad measurement choice: {adStatus}</p>
+          <div className="flex flex-wrap gap-3">
+            <Button variant="outline" onClick={() => { ads.choose("declined"); setSettingsOpen(false); }}>Decline ad measurement</Button>
+            <Button variant="outline" disabled={ads.gpc} onClick={() => { ads.choose("accepted"); setSettingsOpen(false); }}>Allow ad measurement</Button>
+          </div>
+        </div>
       </DialogContent>
     </Dialog>
   </ConsentContext.Provider>;

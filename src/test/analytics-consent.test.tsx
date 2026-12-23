@@ -13,7 +13,7 @@ describe("optional analytics controls", () => {
   it.each(["/account", "/booking/manage?token=private", "/unknown"])("does not prompt or load on initial excluded path %s", async path => {
     const append = vi.spyOn(document.head, "appendChild");
     view(path);
-    fireEvent.click(screen.getByRole("button", { name: "Analytics settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Privacy settings" }));
     expect(await screen.findByText("Current preference: Not chosen")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Optional analytics" })).toBeNull();
     expect(append.mock.calls.some(([node]) => node instanceof HTMLScriptElement && node.src.includes("googletagmanager"))).toBe(false);
@@ -32,15 +32,15 @@ describe("optional analytics controls", () => {
     const append = vi.spyOn(document.head, "appendChild");
     view();
     expect(screen.getByRole("link", { name: "Book now" })).toHaveAttribute("href", "/book");
-    fireEvent.click(screen.getByRole("button", { name: "Analytics settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Privacy settings" }));
     expect(await screen.findByText("Current preference: Not chosen")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Decline analytics" }));
     expect(localStorage.getItem(ANALYTICS_PREFERENCE_KEY)).toBe("declined");
-    fireEvent.click(screen.getByRole("button", { name: "Analytics settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Privacy settings" }));
     expect(await screen.findByText("Current preference: Declined")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Accept analytics" }));
     expect(localStorage.getItem(ANALYTICS_PREFERENCE_KEY)).toBe("accepted");
-    fireEvent.click(screen.getByRole("button", { name: "Analytics settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Privacy settings" }));
     expect(await screen.findByText("Current preference: Accepted")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Decline analytics" }));
     await waitFor(() => expect(localStorage.getItem(ANALYTICS_PREFERENCE_KEY)).toBe("declined"));
@@ -51,7 +51,7 @@ describe("optional analytics controls", () => {
     expect(screen.queryByRole("region", { name: "Optional analytics" })).toBeNull();
     localStorage.setItem(ANALYTICS_PREFERENCE_KEY, "accepted");
     fireEvent(window, new StorageEvent("storage", { key: ANALYTICS_PREFERENCE_KEY }));
-    fireEvent.click(screen.getByRole("button", { name: "Analytics settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Privacy settings" }));
     expect(await screen.findByText("Current preference: Accepted")).toBeVisible();
   });
 });

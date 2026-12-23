@@ -270,3 +270,10 @@
 
 ## Labor cost for profit (2026-12-23)
 - [x] Technician hourly rate ($20) and drive time per job (30 min) in Business Settings, stored in the admin-only cost settings (two added columns). Labor = rate × (job time + drive time), booking pay override replaces the rate, owner jobs $0 on their own line. Not published.
+
+## ChatGPT Ads conversion tracking (2026-12-23)
+- [x] Pixel loader gated by a separate ad-measurement choice, GPC, production address, public pages and safe referrers; prompt + Privacy settings; privacy policy section.
+- [x] lead_created after a saved booking/accepted quote; order_created only for a verified paid checkout with the ledger amount. Mock-only tests.
+- [ ] Owner: turn OFF "Automatic advanced matching" for the pixel in OpenAI Ads Manager (the app keeps the pixel off while it is on).
+- [ ] Needs owner approval (backend): server-side paid verification so guest checkouts can report order_created.
+- [ ] Not published; no real event sent or seen in Ads Manager yet.

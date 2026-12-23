@@ -14,7 +14,7 @@ const PrivacyPolicyPage = () => {
         <div className="container-custom">
           <div className="max-w-3xl mx-auto prose prose-invert">
             <h1 className="text-3xl md:text-4xl font-bold mb-2">Privacy Policy</h1>
-            <p className="text-muted-foreground mb-8">Last updated: February 18, 2025</p>
+            <p className="text-muted-foreground mb-8">Last updated: December 23, 2026</p>
 
             <h2 className="text-xl font-semibold mt-8 mb-4">1. Information We Collect</h2>
             <p className="text-muted-foreground leading-relaxed">
@@ -67,7 +67,22 @@ const PrivacyPolicyPage = () => {
               and accessed only by authorized personnel for the purpose of providing our services.
             </p>
 
-            <h2 className="text-xl font-semibold mt-8 mb-4">8. Contact Us</h2>
+            <h2 className="text-xl font-semibold mt-8 mb-4">8. Advertising Measurement</h2>
+            <p className="text-muted-foreground leading-relaxed">
+              With your permission, we use the ChatGPT Ads measurement tool from OpenAI to learn whether our ads lead to
+              booking requests and paid bookings. It runs only after you choose Allow, and never when your browser sends a
+              Global Privacy Control signal. When it runs, OpenAI receives the type of event (a booking request or a paid
+              booking), the amount paid for a paid booking, the address of the page without any booking or payment details,
+              a random reference for the event, and its own ad-click and browser reference cookies (<code>__oppref</code>,
+              30 days, and <code>__obref</code>, 365 days). As with any web request, OpenAI also sees your IP address and
+              browser type. We do not send your name, email, phone number, address or vehicle details.
+            </p>
+            <p className="text-muted-foreground leading-relaxed mt-4">
+              You can change your choice at any time through <strong>Privacy settings</strong> at the bottom of any page.
+              Declining stops future measurement and removes those cookies. Booking works the same either way.
+            </p>
+
+            <h2 className="text-xl font-semibold mt-8 mb-4">9. Contact Us</h2>
             <p className="text-muted-foreground leading-relaxed">
               If you have questions about this Privacy Policy, please contact us:
             </p>

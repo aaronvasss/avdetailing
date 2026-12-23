@@ -42,6 +42,7 @@ import { Link } from "react-router-dom";
 import { SEOHead } from "@/components/seo/SEOHead";
 import { getFriendlyBookingError } from "@/lib/booking-errors";
 import { useLeadMeasurement } from "@/components/analytics/AnalyticsConsent";
+import { useAdConversions } from "@/components/analytics/AdMeasurement";
 import { savedBookingEvent, acceptedQuoteEvent } from "@/lib/analytics-events";
 import { logAppError } from "@/lib/error-log";
 
@@ -232,6 +233,8 @@ const BookingPage = () => {
   const measure = useLeadMeasurement();
   const bookingMeasurement = useRef<object>({});
   const quoteMeasurement = useRef<object>({});
+  const adConversions = useAdConversions();
+  const quoteLeadKey = useRef("");
   const [vehicleSubType, setVehicleSubType] = useState<string>("");
   const [selectedPackage, setSelectedPackage] = useState<string>("");
   const [selectedAddOns, setSelectedAddOns] = useState<string[]>([]);
@@ -704,6 +707,7 @@ const BookingPage = () => {
 
       setBookingId(createdId);
       measure(savedBookingEvent(createResp, createErr, serviceType, createPayload.payment_method), bookingMeasurement.current);
+      void adConversions.lead(createdId); // saved booking request; one event per booking
 
       // Track referral if a valid referral code was used
       if (referralCode.trim() && referralValid) {
@@ -1114,7 +1118,9 @@ const BookingPage = () => {
                       });
                       
                       if (error) throw error;
-                      measure(acceptedQuoteEvent(quoteResponse, error, serviceType), quoteMeasurement.current);
+                      const quoteEvent = acceptedQuoteEvent(quoteResponse, error, serviceType);
+                      measure(quoteEvent, quoteMeasurement.current);
+                      if (quoteEvent) void adConversions.lead(quoteLeadKey.current ||= `quote:${crypto.randomUUID()}`);
                       
                       toast.success("Quote request submitted! We'll contact you to discuss your request.");
                       setBookingId("quote-" + Date.now());

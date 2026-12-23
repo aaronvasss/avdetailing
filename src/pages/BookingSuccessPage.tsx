@@ -19,6 +19,7 @@ import { format } from "date-fns";
 import { generateICS } from "@/lib/calendar";
 import { TipSection } from "@/components/booking/TipSection";
 import { SEOHead } from "@/components/seo/SEOHead";
+import { usePaidOrderConversion } from "@/components/analytics/AdMeasurement";
 
 interface BookingDetails {
   id: string;
@@ -136,6 +137,7 @@ export default function BookingSuccessPage() {
   const [packageName, setPackageName] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  usePaidOrderConversion(sessionId);
 
   useEffect(() => {
     (async () => {
