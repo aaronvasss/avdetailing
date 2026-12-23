@@ -2,8 +2,7 @@ import { centralCalendarDate } from '../../supabase/functions/_shared/appointmen
 import { monthEndOf, shiftOverviewDate } from './admin-overview';
 import { revenueStage, type RevenueStage } from './scheduled-revenue';
 import { csvCell } from './csv-cell';
-import { jobProfit, resolveBookingProductCost, type JobProfit, type ProductCostRow, type TravelSettings } from './job-costs';
-import type { WorkerProfileLike } from './worker-pay';
+import { jobProfit, resolveBookingFallbackMinutes, resolveBookingProductCost, type JobProfit, type LaborSettings, type ProductCostRow, type TravelSettings } from './job-costs';
 
 /** Profit report maths. Dates are Central calendar days (bookings.scheduled_date), never the viewer's zone. */
 export type ProfitPeriodKind = 'month' | 'last-month' | 'ytd' | 'custom';
@@ -35,16 +34,20 @@ export interface ProfitBookingRow {
   vehicle_type: string | null; boat_type?: string | null; aircraft_type?: string | null;
   assigned_worker_id: string | null; worker_pay_rate: number | null;
   actual_duration_minutes: number | null; duration_minutes: number | null;
+  clock_in_at?: string | null; clock_out_at?: string | null;
   guest_name: string | null; custom_service_description?: string | null;
-  services?: { name: string; category: string } | null;
+  services?: { name: string; category: string; duration_minutes?: number | null } | null;
   booking_add_ons?: { add_on_id: string | null; name: string }[] | null;
 }
 export interface ProfitContext {
-  packages: { id: string; service_id: string | null; price: number }[];
+  packages: { id: string; service_id: string | null; price: number; duration_estimate?: string | null }[];
   productCosts: ProductCostRow[];
   travel: TravelSettings | null;
   bookingCosts: Record<string, { travel_miles: number | null; extra_expense: number | null }>;
-  workerProfiles: Record<string, WorkerProfileLike>;
+  /** Technician hourly rate and drive time per job. */
+  labor: LaborSettings;
+  /** Admin user ids: jobs assigned to them are owner jobs with $0 labor. */
+  ownerIds: string[];
   workerNames: Record<string, string>;
 }
 export interface ProfitJob {
@@ -67,6 +70,8 @@ export function vehicleGroup(row: Pick<ProfitBookingRow, 'vehicle_type' | 'boat_
   return 'Not recorded';
 }
 
+export const OWNER_JOB_LABEL = 'Owner job';
+
 /** Scheduled jobs subject to the shared cancellation and checkout exclusions. */
 export function buildProfitJobs(rows: ProfitBookingRow[], ctx: ProfitContext, now = new Date()): ProfitJob[] {
   const jobs: ProfitJob[] = [];
@@ -74,7 +79,8 @@ export function buildProfitJobs(rows: ProfitBookingRow[], ctx: ProfitContext, no
     const addOnCost = (id: string | null) => ctx.productCosts.find(c => c.item_type === 'add_on' && c.item_id === id)?.product_cost ?? null;
     const result = jobProfit({
       booking: row,
-      workerProfile: row.assigned_worker_id ? ctx.workerProfiles[row.assigned_worker_id] : null,
+      labor: ctx.labor, ownerJob: !!row.assigned_worker_id && ctx.ownerIds.includes(row.assigned_worker_id),
+      fallbackMinutes: resolveBookingFallbackMinutes(row, ctx.packages, row.services?.duration_minutes),
       productCost: resolveBookingProductCost(row, ctx.packages, ctx.productCosts),
       addOns: (row.booking_add_ons || []).map(a => ({ name: a.name, productCost: addOnCost(a.add_on_id) })),
       travel: ctx.travel, costs: ctx.bookingCosts[row.id] ?? null,
@@ -83,7 +89,7 @@ export function buildProfitJobs(rows: ProfitBookingRow[], ctx: ProfitContext, no
     jobs.push({
       id: row.id, date: row.scheduled_date, customer: row.guest_name || 'Customer',
       service: row.services?.name || 'Service not recorded', vehicle: vehicleGroup(row),
-      worker: row.assigned_worker_id ? ctx.workerNames[row.assigned_worker_id] || 'Unknown worker' : 'Unassigned',
+      worker: result.ownerJob ? OWNER_JOB_LABEL : row.assigned_worker_id ? ctx.workerNames[row.assigned_worker_id] || 'Unknown worker' : 'Unassigned',
       stage: revenueStage(row, now), result,
     });
   }
@@ -119,6 +125,18 @@ export function profitTotals(jobs: ProfitJob[]): ProfitTotals {
     estimated: jobs.filter(j => j.result.laborEstimated).length,
     costMissing: jobs.filter(j => j.result.missing.length > 0).length,
   };
+}
+
+export interface LaborLine { jobs: number; hours: number; labor: number; revenue: number }
+/** Technician labor (job time plus drive time) beside the owner's own jobs, which carry $0 labor. */
+export function laborSummary(jobs: ProfitJob[]): { technician: LaborLine; owner: LaborLine } {
+  const line = (list: ProfitJob[]): LaborLine => ({
+    jobs: list.length,
+    hours: Math.round(list.reduce((t, j) => t + j.result.jobMinutes + j.result.driveMinutes, 0) / 6) / 10,
+    labor: list.reduce((t, j) => t + Math.round(j.result.laborCost * 100), 0) / 100,
+    revenue: list.reduce((t, j) => t + Math.round(j.result.revenue * 100), 0) / 100,
+  });
+  return { technician: line(jobs.filter(j => !j.result.ownerJob && j.result.laborCost > 0)), owner: line(jobs.filter(j => j.result.ownerJob)) };
 }
 
 export type ProfitGroup = ProfitTotals & { key: string };
@@ -192,6 +210,7 @@ export function profitCsv(period: { from: string; to: string }, jobs: ProfitJob[
   const lines = [
     row(['AV Detailing profit report', `${period.from} to ${period.to}`, 'Central Time']),
     row(['Revenue is scheduled jobs at total price without tips; excludes cancelled/no-show jobs, expired/failed payments, and online pending checkouts more than 2 hours old.']),
+    row(['Labor is the hourly rate × (job time + drive time per job); a booking pay override replaces the rate. Owner jobs carry $0 labor. Labor from scheduled time is estimated but counted.']),
     row(['Missing costs are not counted as $0: where a cost is missing, real costs are higher and real profit is lower.']),
     '', row(['Summary', ...head]), row(['All scheduled jobs', ...amounts(totals)]),
   ];

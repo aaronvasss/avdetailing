@@ -795,7 +795,9 @@ export type Database = {
       }
       cost_settings: {
         Row: {
+          drive_minutes_per_job: number
           id: boolean
+          technician_hourly_rate: number
           travel_flat_amount: number | null
           travel_mode: string
           travel_rate_per_mile: number | null
@@ -803,14 +805,18 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          drive_minutes_per_job?: number
           id?: boolean
+          technician_hourly_rate?: number
           travel_flat_amount?: number | null
           travel_mode?: string
           travel_rate_per_mile?: number | null
           updated_at?: string
         }
         Update: {
+          drive_minutes_per_job?: number
           id?: boolean
+          technician_hourly_rate?: number
           travel_flat_amount?: number | null
           travel_mode?: string
           travel_rate_per_mile?: number | null

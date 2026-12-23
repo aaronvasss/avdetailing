@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import type { ProductCostRow, ProductCostType, TravelSettings } from "./job-costs";
+import { DEFAULT_LABOR_SETTINGS, type LaborSettings, type ProductCostRow, type ProductCostType, type TravelSettings } from "./job-costs";
 
 /** Admin-only tables (RLS): other roles get no rows and their writes are rejected. */
 export async function fetchProductCosts(): Promise<ProductCostRow[]> {
@@ -30,6 +30,19 @@ export async function fetchTravelSettings(): Promise<TravelSettings> {
 }
 
 export async function saveTravelSettings(settings: TravelSettings) {
+  const { error } = await supabase.from("cost_settings").upsert({ id: true, ...settings, updated_at: new Date().toISOString() });
+  if (error) throw new Error(error.message);
+}
+
+/** Technician hourly rate and drive time per job; the defaults apply until a row exists. */
+export async function fetchLaborSettings(): Promise<LaborSettings> {
+  const { data, error } = await supabase.from("cost_settings").select("technician_hourly_rate, drive_minutes_per_job").eq("id", true).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return DEFAULT_LABOR_SETTINGS;
+  return { technician_hourly_rate: Number(data.technician_hourly_rate), drive_minutes_per_job: Number(data.drive_minutes_per_job) };
+}
+
+export async function saveLaborSettings(settings: LaborSettings) {
   const { error } = await supabase.from("cost_settings").upsert({ id: true, ...settings, updated_at: new Date().toISOString() });
   if (error) throw new Error(error.message);
 }

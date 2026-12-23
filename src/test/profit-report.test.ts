@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {} }));
 import {
   buildProfitJobs, goalProgress, groupProfit, inPeriod, monthKey, monthsLeftInYear, profitCsv, profitDataHealth,
-  profitPeriod, profitTotals, vehicleGroup, type ProfitBookingRow, type ProfitContext,
+  profitPeriod, profitTotals, vehicleGroup, laborSummary, type ProfitBookingRow, type ProfitContext,
 } from '@/lib/profit-report';
 
 const row = (over: Partial<ProfitBookingRow>): ProfitBookingRow => ({
@@ -15,7 +15,7 @@ const ctx: ProfitContext = {
   packages: [], productCosts: [{ item_type: 'service', item_id: 'full', product_cost: 25 }],
   travel: { travel_mode: 'flat', travel_flat_amount: 10, travel_rate_per_mile: null },
   bookingCosts: { a: { travel_miles: null, extra_expense: 5 } },
-  workerProfiles: { alex: { pay_rate: 20 } }, workerNames: { alex: 'Alex Vasquez' },
+  labor: { technician_hourly_rate: 20, drive_minutes_per_job: 0 }, ownerIds: ['aaron'], workerNames: { alex: 'Alex Vasquez', aaron: 'Aaron Vasquez' },
 };
 // a: paid, all costs known: 300 − (40 labor + 25 product + 10 travel + 5 extra) = 220
 // b: paid, no job time logged: labor estimated from 90 scheduled minutes = 30 → 200 − 65 = 135
@@ -110,6 +110,32 @@ describe('profit totals', () => {
     const v = (vehicle_type: string | null, category = 'car') => vehicleGroup({ vehicle_type, services: { name: '', category } });
     expect([v('suv-5'), v('SUV (8 seats / 3-row)'), v('Truck'), v('Car (Sedan / Coupe)'), v('sedan'), v(null, 'boat'), v(null, 'aircraft'), v('rv', 'rv'), v(null), v('ceramic', 'coating')])
       .toEqual(['SUV', 'SUV', 'Truck', 'Car', 'Car', 'Boat', 'Aircraft', 'RV', 'Not recorded', 'Not recorded']);
+  });
+});
+
+describe('labor settings and owner jobs', () => {
+  const withDrive = { ...ctx, labor: { technician_hourly_rate: 20, drive_minutes_per_job: 30 } };
+  it('adds drive time to each technician job and follows the hourly rate setting', () => {
+    const one = (c: ProfitContext) => buildProfitJobs([row({ id: 'a' })], c, now)[0].result.laborCost;
+    expect(one(withDrive)).toBe(50);
+    expect(one({ ...withDrive, labor: { technician_hourly_rate: 30, drive_minutes_per_job: 30 } })).toBe(75);
+    expect(buildProfitJobs([row({ id: 'a', worker_pay_rate: 18 })], withDrive, now)[0].result.laborCost).toBe(45);
+  });
+
+  it('lists jobs assigned to the owner as their own "Owner job" line with $0 labor', () => {
+    const report = buildProfitJobs([row({ id: 'a' }), row({ id: 'o', assigned_worker_id: 'aaron', actual_duration_minutes: null, total_price: 400 })], withDrive, now);
+    expect(groupProfit(report, j => j.worker).map(g => [g.key, g.jobs, g.revenue, g.costs, g.estimated])).toEqual([['Owner job', 1, 400, 35, 0], ['Alex Vasquez', 1, 300, 90, 0]]);
+    expect(laborSummary(report)).toEqual({
+      technician: { jobs: 1, hours: 2.5, labor: 50, revenue: 300 },
+      owner: { jobs: 1, hours: 3, labor: 0, revenue: 400 },
+    });
+    expect(profitDataHealth(report, ctx.travel)).toMatchObject({ estimatedLabor: [], missingLabor: [] });
+  });
+
+  it('uses the service duration when the booking has none, labelled estimated and still counted', () => {
+    const [job] = buildProfitJobs([row({ id: 'a', actual_duration_minutes: null, duration_minutes: null, services: { name: 'Full Detail', category: 'car', duration_minutes: 180 } })], withDrive, now);
+    expect(job.result).toMatchObject({ laborCost: 70, laborEstimated: true, missing: [] });
+    expect(profitTotals([job])).toMatchObject({ costs: 110, profit: 190, estimated: 1, costMissing: 0 });
   });
 });
 

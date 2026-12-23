@@ -17,7 +17,7 @@ import { centralCalendarDate } from "../../../supabase/functions/_shared/appoint
 import { BookingEditDialog } from "./BookingEditDialog";
 import { fetchProfitData } from "@/lib/profit-report-store";
 import {
-  GOAL_YEAR, PROFIT_PERIODS, buildProfitJobs, costNote, goalProgress, groupProfit, inPeriod, isFlagged, marginText, money,
+  GOAL_YEAR, PROFIT_PERIODS, buildProfitJobs, costNote, goalProgress, groupProfit, inPeriod, isFlagged, laborSummary, marginText, money,
   monthKey, monthLabel, profitCsv, profitDataHealth, profitPeriod, profitTotals,
   type GoalLine, type ProfitGroup, type ProfitJob, type ProfitPeriodKind,
 } from "@/lib/profit-report";
@@ -117,6 +117,8 @@ export function AdminProfitTab({ onNavigateTab }: Props) {
   const totals = profitTotals(jobs);
   const health = profitDataHealth(jobs, data?.ctx.travel ?? null);
   const flagged = jobs.filter(isFlagged);
+  const laborLines = laborSummary(jobs);
+  const laborSettings = data?.ctx.labor;
   const yearTotals = profitTotals(inPeriod(allJobs, yearStart, today));
   const goal = goalProgress(year, yearTotals, today);
 
@@ -141,6 +143,11 @@ export function AdminProfitTab({ onNavigateTab }: Props) {
       ok: health.estimatedLabor.length === 0,
       text: `${health.estimatedLabor.length} finished ${health.estimatedLabor.length === 1 ? "job has" : "jobs have"} estimated labor (scheduled time used, no job time logged)`,
       action: "See jobs", run: () => setList({ title: "Jobs with estimated labor", note: "Labor uses the scheduled duration because the worker did not start and finish the job in the app.", jobs: health.estimatedLabor }),
+    },
+    {
+      ok: true,
+      text: `Labor uses ${money(laborSettings?.technician_hourly_rate ?? 0)} per hour plus ${laborSettings?.drive_minutes_per_job ?? 0} minutes of drive time per job; owner jobs are $0`,
+      action: "Open Business Settings", run: () => onNavigateTab("settings"),
     },
     ...(health.missingLabor.length ? [{
       ok: false, text: `${health.missingLabor.length} ${health.missingLabor.length === 1 ? "job has" : "jobs have"} no labor cost (no worker assigned or no time)`,
@@ -228,6 +235,45 @@ export function AdminProfitTab({ onNavigateTab }: Props) {
           {totals.costMissing > 0 && (
             <p className="text-sm text-amber-500">Costs are incomplete on {totals.costMissing} {totals.costMissing === 1 ? "job" : "jobs"}. Missing costs are left out, not counted as $0, so real costs are higher and real profit is lower than shown.</p>
           )}
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Labor</CardTitle>
+              <CardDescription>Hourly rate × (job time + drive time). Labor from scheduled time is estimated but counted. A booking's own pay rate replaces the hourly rate.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-x-auto rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Who did the work</TableHead>
+                      <TableHead className="text-right">Jobs</TableHead>
+                      <TableHead className="text-right">Hours</TableHead>
+                      <TableHead className="text-right">Revenue</TableHead>
+                      <TableHead className="text-right">Labor</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    <TableRow>
+                      <TableCell className="font-medium"><div className="flex flex-wrap items-center gap-2">Technician jobs<Flags estimated={jobs.filter(j => !j.result.ownerJob && j.result.laborEstimated).length} costMissing={0} /></div></TableCell>
+                      <TableCell className="text-right">{laborLines.technician.jobs}</TableCell>
+                      <TableCell className="text-right font-mono">{laborLines.technician.hours.toFixed(1)}</TableCell>
+                      <TableCell className="text-right font-mono">{money(laborLines.technician.revenue)}</TableCell>
+                      <TableCell className="text-right font-mono">{money(laborLines.technician.labor)}</TableCell>
+                    </TableRow>
+                    <TableRow>
+                      <TableCell className="font-medium">Owner job</TableCell>
+                      <TableCell className="text-right">{laborLines.owner.jobs}</TableCell>
+                      <TableCell className="text-right font-mono">{laborLines.owner.hours.toFixed(1)}</TableCell>
+                      <TableCell className="text-right font-mono">{money(laborLines.owner.revenue)}</TableCell>
+                      <TableCell className="text-right font-mono">{money(laborLines.owner.labor)}</TableCell>
+                    </TableRow>
+                  </TableBody>
+                </Table>
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">Technician hours include drive time. Owner hours are time on the job only.</p>
+            </CardContent>
+          </Card>
 
           <Card>
             <CardHeader className="pb-2">

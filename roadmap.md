@@ -267,3 +267,6 @@
 ## Revenue counting rule (2026-12-22)
 - [x] Overview, Analytics, Analytics Summary and Profit count every scheduled, non-cancelled, non-no-show job without tips, split into Completed and Upcoming. Calculation only; no data or payment status changed. Not published.
 - [x] Dec 23 checkout exclusions: expired/failed payments and online pending checkouts older than two hours; shared calculations and required read fields updated. All 899 tests pass; preview build OK; mocked Overview/Analytics/Analytics Summary/Profit checks pass. No real admin-data check, data writes, publication or deployment.
+
+## Labor cost for profit (2026-12-23)
+- [x] Technician hourly rate ($20) and drive time per job (30 min) in Business Settings, stored in the admin-only cost settings (two added columns). Labor = rate × (job time + drive time), booking pay override replaces the rate, owner jobs $0 on their own line. Not published.
