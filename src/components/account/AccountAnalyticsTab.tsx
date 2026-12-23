@@ -135,8 +135,8 @@ export function AccountAnalyticsTab() {
   };
 
   const filtered = useMemo(() => bookings.filter(inRange), [bookings, rangeStart, rangeEnd]);
-  // Every scheduled booking counts; only cancelled and no-show jobs are left out. Payment status is not used.
-  const isRevenue = (b: Booking) => countsAsRevenue(b.status);
+  // Apply the shared schedule and abandoned/failed checkout exclusions.
+  const isRevenue = (b: Booking) => countsAsRevenue(b);
 
   // KPIs based on filtered range
   const completed = filtered.filter(b => b.status === "completed");

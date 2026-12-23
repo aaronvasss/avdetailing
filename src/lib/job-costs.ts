@@ -1,4 +1,4 @@
-import { countsAsRevenue } from "./scheduled-revenue";
+import { countsAsRevenue, type RevenueEligibility } from "./scheduled-revenue";
 import { bookingHourlyRate, type WorkerProfileLike } from "./worker-pay";
 
 /** Admin-only job cost maths. "Not set" is always null, never 0. */
@@ -12,7 +12,7 @@ export type ProductCostType = "service" | "package" | "add_on";
 export interface ProductCostRow { item_type: ProductCostType; item_id: string; product_cost: number }
 
 export interface JobProfitInput {
-  booking: {
+  booking: RevenueEligibility & {
     status: string;
     payment_status?: string | null;
     total_price: number | null;
@@ -30,7 +30,7 @@ export interface JobProfitInput {
 }
 
 export interface JobProfit {
-  /** False for cancelled and no-show jobs: every amount is 0. */
+  /** False for excluded jobs/checkouts: every amount is 0. */
   counted: boolean;
   revenue: number;
   laborCost: number;
@@ -73,12 +73,12 @@ export function resolveBookingProductCost(
 }
 
 /** Revenue, costs and profit for one booking. Tips are never revenue. */
-export function jobProfit({ booking, workerProfile, productCost, addOns = [], travel, costs }: JobProfitInput): JobProfit {
-  if (!countsAsRevenue(booking.status)) {
+export function jobProfit({ booking, workerProfile, productCost, addOns = [], travel, costs }: JobProfitInput, now = new Date()): JobProfit {
+  if (!countsAsRevenue(booking, now)) {
     return { counted: false, revenue: 0, laborCost: 0, laborEstimated: false, productCost: 0, travelCost: 0, extraExpense: 0, profit: 0, missing: [] };
   }
   const missing: string[] = [];
-  // Scheduled revenue: the total price counts whatever the payment status says.
+  // Eligible scheduled revenue: total price without tips.
   const revenue = cents(booking.total_price);
 
   let labor = 0; let laborEstimated = false;

@@ -30,6 +30,7 @@ export function profitPeriod(kind: ProfitPeriodKind, now = new Date(), custom?: 
 
 export interface ProfitBookingRow {
   id: string; scheduled_date: string; scheduled_time?: string | null; status: string; payment_status?: string | null;
+  payment_method?: string | null; created_at?: string | null;
   total_price: number | null; subtotal: number | null; service_id: string;
   vehicle_type: string | null; boat_type?: string | null; aircraft_type?: string | null;
   assigned_worker_id: string | null; worker_pay_rate: number | null;
@@ -66,7 +67,7 @@ export function vehicleGroup(row: Pick<ProfitBookingRow, 'vehicle_type' | 'boat_
   return 'Not recorded';
 }
 
-/** Jobs that belong in the report: every scheduled booking, never cancelled or no-show. Payment status is not used. */
+/** Scheduled jobs subject to the shared cancellation and checkout exclusions. */
 export function buildProfitJobs(rows: ProfitBookingRow[], ctx: ProfitContext, now = new Date()): ProfitJob[] {
   const jobs: ProfitJob[] = [];
   for (const row of rows) {
@@ -77,7 +78,7 @@ export function buildProfitJobs(rows: ProfitBookingRow[], ctx: ProfitContext, no
       productCost: resolveBookingProductCost(row, ctx.packages, ctx.productCosts),
       addOns: (row.booking_add_ons || []).map(a => ({ name: a.name, productCost: addOnCost(a.add_on_id) })),
       travel: ctx.travel, costs: ctx.bookingCosts[row.id] ?? null,
-    });
+    }, now);
     if (!result.counted) continue;
     jobs.push({
       id: row.id, date: row.scheduled_date, customer: row.guest_name || 'Customer',
@@ -190,7 +191,7 @@ export function profitCsv(period: { from: string; to: string }, jobs: ProfitJob[
   const head = ['Jobs', 'Revenue (no tips)', 'Completed revenue', 'Upcoming revenue', 'Known costs', 'Profit', 'Margin %', 'Jobs with estimated labor', 'Jobs with a cost missing'];
   const lines = [
     row(['AV Detailing profit report', `${period.from} to ${period.to}`, 'Central Time']),
-    row(['Revenue is every scheduled job that is not cancelled or a no-show, at its total price without tips, whatever its payment status.']),
+    row(['Revenue is scheduled jobs at total price without tips; excludes cancelled/no-show jobs, expired/failed payments, and online pending checkouts more than 2 hours old.']),
     row(['Missing costs are not counted as $0: where a cost is missing, real costs are higher and real profit is lower.']),
     '', row(['Summary', ...head]), row(['All scheduled jobs', ...amounts(totals)]),
   ];

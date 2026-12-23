@@ -3,13 +3,29 @@ import { appointmentInstant, centralCalendarDate } from '../../supabase/function
 /**
  * The one revenue rule for admin Overview, Analytics and Profit: every booking on the schedule
  * counts at its total price (tips are stored separately and never added) on its appointment date,
- * unless it is cancelled or a no-show. Payment status is not part of the rule.
+ * unless it is cancelled, a no-show, or an abandoned/failed checkout.
  */
 export const REVENUE_EXCLUDED_STATUSES = ['cancelled', 'canceled', 'no_show'];
-export const countsAsRevenue = (status: string | null | undefined) => !REVENUE_EXCLUDED_STATUSES.includes(status || '');
+export interface RevenueEligibility {
+  status?: string | null;
+  payment_status?: string | null;
+  payment_method?: string | null;
+  created_at?: string | null;
+}
+
+/** Use booking creation time, not appointment time, to age an online pending checkout. */
+export function countsAsRevenue(booking: RevenueEligibility, now = new Date()): boolean {
+  if (REVENUE_EXCLUDED_STATUSES.includes(booking.status || '')) return false;
+  if (booking.payment_status === 'expired' || booking.payment_status === 'failed') return false;
+  if (booking.payment_status === 'pending' && booking.payment_method === 'online' && booking.created_at) {
+    const createdAt = new Date(booking.created_at).getTime();
+    if (Number.isFinite(createdAt) && now.getTime() - createdAt > 2 * 60 * 60 * 1000) return false;
+  }
+  return true;
+}
 
 export type RevenueStage = 'completed' | 'upcoming';
-export interface RevenueBooking {
+export interface RevenueBooking extends RevenueEligibility {
   scheduled_date: string;
   scheduled_time?: string | null;
   status: string;
@@ -32,7 +48,7 @@ export interface RevenueSplit { completed: number; upcoming: number; total: numb
 export function revenueSplit(bookings: RevenueBooking[], start?: string, end?: string, now = new Date()): RevenueSplit {
   let completed = 0; let upcoming = 0; let jobs = 0;
   for (const b of bookings) {
-    if (!countsAsRevenue(b.status) || (start && b.scheduled_date < start) || (end && b.scheduled_date > end)) continue;
+    if (!countsAsRevenue(b, now) || (start && b.scheduled_date < start) || (end && b.scheduled_date > end)) continue;
     const cents = Math.round(Number(b.total_price || 0) * 100);
     if (revenueStage(b, now) === 'completed') completed += cents; else upcoming += cents;
     jobs += 1;

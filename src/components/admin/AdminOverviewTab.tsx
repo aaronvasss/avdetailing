@@ -30,6 +30,8 @@ interface Booking {
   scheduled_time: string;
   status: string;
   payment_status: string;
+  payment_method: string | null;
+  created_at: string | null;
   total_price: number;
   vehicle_type: string;
   vehicle_size: string | null;
@@ -80,6 +82,8 @@ export function AdminOverviewTab({ isAdmin, onViewBooking, onTextCustomer, onNav
         scheduled_time,
         status,
         payment_status,
+        payment_method,
+        created_at,
         total_price,
         vehicle_type,
         vehicle_size,

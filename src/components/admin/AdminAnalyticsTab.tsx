@@ -50,6 +50,7 @@ interface Booking {
   status: string;
   payment_status: string | null;
   payment_method: string | null;
+  created_at: string | null;
   services: { name: string; category: string } | null;
   vehicle_type: string | null;
   vehicle_make?: string | null;
@@ -146,6 +147,7 @@ export function AdminAnalyticsTab({ isAdmin }: AdminAnalyticsTabProps) {
             status,
             payment_status,
             payment_method,
+            created_at,
             vehicle_type,
             vehicle_make,
             vehicle_model,
@@ -267,8 +269,8 @@ export function AdminAnalyticsTab({ isAdmin }: AdminAnalyticsTabProps) {
   };
 
 
-  // Revenue: every scheduled booking that is not cancelled or a no-show; payment status is not used.
-  const isPaidBooking = (b: Booking) => countsAsRevenue(b.status);
+  // Revenue follows the shared schedule and checkout eligibility rule.
+  const isPaidBooking = (b: Booking) => countsAsRevenue(b);
   // Only the payment-method cards still look at what was actually collected.
   const isCollected = (b: Booking) => isPaidBooking(b) && ["paid", "completed"].includes(b.payment_status || "");
 
@@ -739,7 +741,7 @@ export function AdminAnalyticsTab({ isAdmin }: AdminAnalyticsTabProps) {
         <TabsContent value="overview" className="space-y-6 mt-4">
       {/* Exclusion notice */}
       <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-        💡 Revenue counts every scheduled job at its total price without tips, whatever its payment status. Cancelled and no-show bookings are <strong className="text-foreground">excluded</strong> from revenue and active counts. They remain visible under Bookings → Cancelled for your records.
+        💡 Revenue counts scheduled jobs at their total price without tips. Cancelled/no-show jobs, expired/failed payments, and online pending checkouts more than 2 hours old are <strong className="text-foreground">excluded</strong> from revenue and active counts. All records are retained.
       </div>
 
       {/* KPI Cards - Row 1 */}

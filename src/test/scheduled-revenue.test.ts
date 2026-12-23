@@ -8,6 +8,52 @@ const job = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('scheduled revenue rule', () => {
+  it.each(['expired', 'failed'])('excludes %s payments regardless of booking status or payment method', payment_status => {
+    for (const status of ['confirmed', 'completed']) {
+      for (const payment_method of ['online', 'in_person', null]) {
+        expect(revenueSplit([job({ status, payment_status, payment_method })], undefined, undefined, now))
+          .toEqual({ total: 0, completed: 0, upcoming: 0, jobs: 0 });
+      }
+    }
+  });
+
+  it('excludes online pending checkouts more than two hours after creation, not appointment time', () => {
+    const booking = job({ payment_status: 'pending', payment_method: 'online', created_at: '2026-12-22T15:59:59Z' });
+    const original = { ...booking };
+    expect(revenueSplit([booking], undefined, undefined, now).total).toBe(0);
+    expect(revenueSplit([{ ...booking, scheduled_date: '2026-12-28' }], undefined, undefined, now).total).toBe(0);
+    expect(booking).toEqual(original);
+  });
+
+  it.each(['2026-12-22T16:00:00Z', '2026-12-22T16:00:01Z'])('keeps online pending checkout created at %s (at most two hours old)', created_at => {
+    expect(revenueSplit([job({ payment_status: 'pending', payment_method: 'online', created_at })], undefined, undefined, now).total).toBe(100);
+  });
+
+  it('keeps old non-online pending and online unpaid bookings', () => {
+    const created_at = '2025-01-01T00:00:00Z';
+    for (const payment_method of ['in_person', null]) {
+      expect(countsAsRevenue(job({ payment_status: 'pending', payment_method, created_at }), now)).toBe(true);
+    }
+    expect(countsAsRevenue(job({ payment_status: 'unpaid', payment_method: 'online', created_at }), now)).toBe(true);
+  });
+
+  it('does not infer stale checkout age from missing or invalid creation time', () => {
+    for (const created_at of [null, 'invalid']) {
+      expect(countsAsRevenue(job({ payment_status: 'pending', payment_method: 'online', created_at }), now)).toBe(true);
+    }
+  });
+
+  it('keeps completed plus upcoming equal to total after checkout exclusions', () => {
+    const split = revenueSplit([
+      job({ total_price: 150, tip_amount: 50 }),
+      job({ scheduled_date: '2026-12-28', total_price: 75 }),
+      job({ payment_status: 'expired', total_price: 900 }),
+      job({ payment_status: 'failed', total_price: 800 }),
+      job({ payment_status: 'pending', payment_method: 'online', created_at: '2026-12-22T15:00:00Z', total_price: 700 }),
+    ], undefined, undefined, now);
+    expect(split).toEqual({ completed: 150, upcoming: 75, total: 225, jobs: 2 });
+  });
+
   it('removes a cancelled job', () => {
     expect(revenueSplit([job(), job({ status: 'cancelled', total_price: 900 })], undefined, undefined, now).total).toBe(100);
   });
@@ -34,7 +80,7 @@ describe('scheduled revenue rule', () => {
     for (const payment_status of ['unpaid', 'paid', 'in_person', null]) {
       expect(revenueSplit([job({ payment_status, total_price: 180.5 })], undefined, undefined, now).total).toBe(180.5);
     }
-    for (const status of ['pending', 'confirmed', 'in_progress', 'completed']) expect(countsAsRevenue(status)).toBe(true);
+    for (const status of ['pending', 'confirmed', 'in_progress', 'completed']) expect(countsAsRevenue({ status }, now)).toBe(true);
   });
 
   it('never adds tips to revenue', () => {

@@ -195,7 +195,7 @@ export function AdminProfitTab({ onNavigateTab }: Props) {
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-base">Data health</CardTitle>
-              <CardDescription>What to fix so the numbers below can be trusted. Every scheduled job counts, whatever its payment status; cancelled and no-show jobs do not.</CardDescription>
+              <CardDescription>What to fix so the numbers below can be trusted. Scheduled jobs count except cancelled/no-show jobs, expired/failed payments, and online pending checkouts more than 2 hours old.</CardDescription>
             </CardHeader>
             <CardContent>
               <ul className="space-y-2">
@@ -232,7 +232,7 @@ export function AdminProfitTab({ onNavigateTab }: Props) {
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-base">{goal ? `${GOAL_YEAR} goal` : `${year} so far`}</CardTitle>
-              <CardDescription>Jan 1 to {formatDay(today)}, every scheduled job that is not cancelled or a no-show. Not affected by the period above.</CardDescription>
+              <CardDescription>Jan 1 to {formatDay(today)}, scheduled jobs with the same cancellation and checkout exclusions. Not affected by the period above.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-5">
               {goal ? (

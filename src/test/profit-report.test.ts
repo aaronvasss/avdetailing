@@ -36,6 +36,25 @@ const now = new Date('2027-04-15T17:00:00Z');
 const jobs = buildProfitJobs(rows, ctx, now);
 
 describe('profit totals', () => {
+  it.each(['expired', 'failed', 'pending'])('excludes %s abandoned checkout from revenue, costs, breakdowns, health and CSV', payment_status => {
+    const excluded = row({ id: 'abandoned', payment_status, payment_method: 'online', created_at: '2027-04-15T14:59:59Z' });
+    const original = { ...excluded };
+    const report = buildProfitJobs([row({ id: 'a' }), excluded], ctx, now);
+    expect(report.map(j => j.id)).toEqual(['a']);
+    expect(profitTotals(report)).toMatchObject({ jobs: 1, revenue: 300, costs: 80, profit: 220 });
+    expect(groupProfit(report, j => j.service)).toEqual([expect.objectContaining({ jobs: 1, revenue: 300, costs: 80 })]);
+    expect(profitDataHealth(report, ctx.travel).missingProduct).toEqual([]);
+    expect(profitCsv({ from: '2027-03-01', to: '2027-04-30' }, report)).toContain('"All scheduled jobs","1","300.00"');
+    expect(excluded).toEqual(original);
+  });
+
+  it('uses the supplied report clock and keeps exactly-two-hour and non-online pending jobs', () => {
+    const fresh = row({ id: 'a', payment_status: 'pending', payment_method: 'online', created_at: '2027-04-15T15:00:00Z' });
+    expect(buildProfitJobs([fresh], ctx, now)).toHaveLength(1);
+    expect(buildProfitJobs([fresh], ctx, new Date('2027-04-15T17:00:01Z'))).toHaveLength(0);
+    expect(buildProfitJobs([{ ...fresh, payment_method: 'in_person', created_at: '2020-01-01T00:00:00Z' }], ctx, now)).toHaveLength(1);
+  });
+
   it('adds revenue, costs, profit and margin for every scheduled job', () => {
     expect(profitTotals(jobs)).toEqual({
       jobs: 5, revenue: 2300, revenueCompleted: 2000, revenueUpcoming: 300, costs: 345, profit: 1955, margin: 85, estimated: 1, costMissing: 1,
