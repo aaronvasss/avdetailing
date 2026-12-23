@@ -3,13 +3,12 @@ import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  AD_CONSENT_KEY, CHATGPT_ADS_ORIGIN, adChoiceRecord, adMeasurementPage, readAdChoice, verifiedPaidCents,
-  type AdChoice, type PaidBookingRow, type PaymentRow,
+  AD_CONSENT_KEY, CHATGPT_ADS_ORIGIN, adChoiceRecord, adMeasurementPage, readAdChoice, type AdChoice,
 } from "@/lib/chatgpt-ads-policy";
 import { ChatGptAdsRuntime, browserAdsPort } from "@/lib/chatgpt-ads-runtime";
 
 type AdConversions = Pick<ChatGptAdsRuntime, "lead" | "order" | "canMeasure">;
-const OFF: AdConversions = { lead: async () => {}, order: async () => {}, canMeasure: () => false };
+const OFF: AdConversions = { lead: async () => {}, order: () => {}, canMeasure: () => false };
 export const AdConversionsContext = createContext<AdConversions>(OFF);
 /** Conversion senders for the ChatGPT Ads pixel; silent no-ops without the visitor's permission. */
 export const useAdConversions = () => useContext(AdConversionsContext);
@@ -39,26 +38,26 @@ export function useAdMeasurement(pathname: string) {
     setChoice(next);
   };
   const conversions = useMemo<AdConversions>(() => ({
-    lead: key => runtime.lead(key), order: (key, cents) => runtime.order(key, cents), canMeasure: () => runtime.canMeasure(),
+    lead: key => runtime.lead(key), order: (id, cents) => runtime.order(id, cents), canMeasure: () => runtime.canMeasure(),
   }), [runtime]);
   const promptVisible = ready && !gpc && choice === "unset" &&
     window.location.origin === CHATGPT_ADS_ORIGIN && adMeasurementPage(pathname);
   return { choice, gpc, choose, conversions, promptVisible };
 }
 
-const COPY = {
+export const AD_NOTICE = {
   en: { label: "Ad measurement choice", title: "Measure our ChatGPT ads?",
-    body: "If you allow it, OpenAI's measurement tool records that a booking request or payment happened here, so we can tell whether our ChatGPT ads work. We never send your name, contact details or vehicle. Your choice does not affect booking.",
+    body: "If you allow it, OpenAI's measurement tool records that a booking request or payment happened here, so we can tell whether our ChatGPT ads work. It also reads contact details you type into our forms (email, phone, name, city, state, ZIP), turns your email, phone and name into a one-way code in your browser, and sends that to OpenAI to match your booking to an ad. Your choice does not affect booking.",
     policy: "Privacy Policy", decline: "Decline", allow: "Allow" },
   es: { label: "Elección de medición de anuncios", title: "¿Medir nuestros anuncios en ChatGPT?",
-    body: "Si lo permite, la herramienta de medición de OpenAI registra que aquí se hizo una solicitud de reserva o un pago, para saber si nuestros anuncios en ChatGPT funcionan. Nunca enviamos su nombre, datos de contacto ni vehículo. Su elección no afecta la reserva.",
+    body: "Si lo permite, la herramienta de medición de OpenAI registra que aquí se hizo una solicitud de reserva o un pago, para saber si nuestros anuncios en ChatGPT funcionan. También lee los datos de contacto que escriba en nuestros formularios (correo, teléfono, nombre, ciudad, estado, código postal), convierte su correo, teléfono y nombre en un código irreversible en su navegador y lo envía a OpenAI para relacionar su reserva con un anuncio. Su elección no afecta la reserva.",
     policy: "Política de privacidad (en inglés)", decline: "Rechazar", allow: "Permitir" },
 };
 
 /** Non-blocking, equal-weight choice; never a modal and never preselected. */
 export function AdMeasurementPrompt({ pathname, onChoose }: { pathname: string; onChoose: (choice: "accepted" | "declined") => void }) {
   const spanish = pathname === "/es" || pathname.startsWith("/es/");
-  const t = spanish ? COPY.es : COPY.en;
+  const t = spanish ? AD_NOTICE.es : AD_NOTICE.en;
   return <section role="region" aria-label={t.label} lang={spanish ? "es" : undefined}
     className="fixed inset-x-3 bottom-3 z-50 rounded-md border border-border bg-card p-4 text-card-foreground shadow-lg sm:left-4 sm:right-auto sm:max-w-sm">
     <h2 className="text-sm font-semibold">{t.title}</h2>
@@ -72,11 +71,12 @@ export function AdMeasurementPrompt({ pathname, onChoose }: { pathname: string; 
   </section>;
 }
 
-const RECHECKS = 5;
+const RECHECKS = 2;
 const RECHECK_MS = 3000;
 /**
- * Reports order_created once for a checkout the payment processor confirmed, with
- * the amount from the payment ledger. Reads nothing unless measurement is permitted.
+ * Reports order_created once for a checkout return the server verified with the
+ * payment processor (guests included). The session ID from the return address is
+ * sent only to our own backend, and nothing is asked unless measurement is permitted.
  */
 export function usePaidOrderConversion(sessionId: string | null) {
   const ads = useAdConversions();
@@ -87,17 +87,10 @@ export function usePaidOrderConversion(sessionId: string | null) {
     const attempt = async (left: number) => {
       if (cancelled || !ads.canMeasure()) return;
       try {
-        const { data: booking } = await supabase.from("bookings")
-          .select("id, payment_status, payment_method, stripe_checkout_session_id")
-          .eq("stripe_checkout_session_id", sessionId).maybeSingle();
-        const { data: records } = booking ? await supabase.from("payment_records")
-          .select("booking_id, amount_cents, currency, status, payment_type, stripe_checkout_session_id")
-          .eq("stripe_checkout_session_id", sessionId) : { data: null };
-        const cents = verifiedPaidCents(sessionId, booking as PaidBookingRow | null, records as PaymentRow[] | null);
+        const { data } = await supabase.functions.invoke("verify-checkout-conversion", { body: { session_id: sessionId } });
         if (cancelled) return;
-        if (cents && booking) { void ads.order(booking.id, cents); return; }
+        if (data?.verified === true) { ads.order(data.event_id, data.amount_cents); return; }
       } catch { /* Unverified: nothing is reported. */ }
-      // The processor's confirmation can arrive shortly after the customer returns.
       if (left > 0) timer = setTimeout(() => void attempt(left - 1), RECHECK_MS);
     };
     void attempt(RECHECKS);

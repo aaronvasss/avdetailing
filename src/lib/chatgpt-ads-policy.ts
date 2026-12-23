@@ -6,7 +6,6 @@ import { SPANISH_PAGES } from "./language-pages";
 export const CHATGPT_ADS_PIXEL_ID = "3KD2tY9ncZ8kwiFcWsrB6a";
 export const CHATGPT_ADS_ORIGIN = ANALYTICS_ORIGIN;
 export const CHATGPT_ADS_SDK_URL = "https://bzrcdn.openai.com/sdk/oaiq.min.js";
-export const CHATGPT_ADS_CONFIG_URL = `https://bzrcdn.openai.com/pixel-config/v1/${CHATGPT_ADS_PIXEL_ID}.json`;
 export const CHATGPT_ADS_COOKIES = ["__oppref", "__obref", "__oppcref"] as const;
 
 /** Exact public marketing/booking paths only; never portals, auth or paths that carry an ID. */
@@ -34,7 +33,7 @@ export function adReferrerSafe(referrer: string): boolean {
 export type AdChoice = "accepted" | "declined" | "unset";
 export const AD_CONSENT_KEY = "av-ad-measurement-v1";
 /** Version of the notice shown with the choice; acceptance of another notice does not carry over. */
-export const AD_CONSENT_NOTICE = "2026-12-23";
+export const AD_CONSENT_NOTICE = "2026-12-23-matching";
 export function readAdChoice(storage: Pick<Storage, "getItem">): AdChoice {
   try {
     const saved = JSON.parse(storage.getItem(AD_CONSENT_KEY) || "null");
@@ -49,22 +48,4 @@ export const adChoiceRecord = (choice: "accepted" | "declined", now = new Date()
 export async function opaqueEventId(kind: "lead" | "order", key: string): Promise<string> {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`av-detailing:${kind}:${key}`));
   return `av_${kind}_${[...new Uint8Array(hash)].slice(0, 16).map(b => b.toString(16).padStart(2, "0")).join("")}`;
-}
-
-export interface PaidBookingRow { id: string; payment_status: string | null; payment_method: string | null; stripe_checkout_session_id: string | null }
-export interface PaymentRow { booking_id: string | null; amount_cents: number | null; currency: string | null; status: string | null; payment_type: string | null; stripe_checkout_session_id: string | null }
-
-/**
- * Cents actually collected for this checkout, or null. Requires the booking the
- * payment processor marked paid AND its single matching ledger entry; a booking
- * price, a pending/failed/refunded status or a page visit is never a payment.
- */
-export function verifiedPaidCents(sessionId: string | null, booking: PaidBookingRow | null | undefined, records: PaymentRow[] | null | undefined): number | null {
-  if (!sessionId || !booking?.id || booking.payment_status !== "paid" || booking.payment_method !== "online" ||
-    booking.stripe_checkout_session_id !== sessionId) return null;
-  const paid = (records || []).filter(r => r.booking_id === booking.id && r.stripe_checkout_session_id === sessionId &&
-    r.payment_type === "booking" && r.status === "succeeded" && String(r.currency).toLowerCase() === "usd");
-  if (paid.length !== 1) return null;
-  const cents = paid[0].amount_cents;
-  return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
 }

@@ -59,6 +59,7 @@ const PrivacyPolicyPage = () => {
             <p className="text-muted-foreground leading-relaxed">
               <strong>We do NOT sell, rent, or share your phone number with any third parties</strong> for marketing or any other purpose.
               Your phone number is used solely to communicate with you about your booked services with AV Detailing.
+              The only exception is the one-way coded form described in section 8, which is sent only if you choose Allow there.
             </p>
 
             <h2 className="text-xl font-semibold mt-8 mb-4">7. Data Security</h2>
@@ -75,7 +76,16 @@ const PrivacyPolicyPage = () => {
               booking), the amount paid for a paid booking, the address of the page without any booking or payment details,
               a random reference for the event, and its own ad-click and browser reference cookies (<code>__oppref</code>,
               30 days, and <code>__obref</code>, 365 days). As with any web request, OpenAI also sees your IP address and
-              browser type. We do not send your name, email, phone number, address or vehicle details.
+              browser type.
+            </p>
+            <p className="text-muted-foreground leading-relaxed mt-4">
+              The tool also uses OpenAI's automatic matching. On our public pages it reads contact details you type into
+              our forms: email address, phone number, first and last name, city, state, ZIP code and country. According
+              to OpenAI, your email, phone number and name are converted in your browser into a one-way code (a SHA-256
+              hash) before anything is sent, so OpenAI does not receive them in readable form; your city, state, ZIP code
+              and country may be sent as typed. OpenAI uses this to match a booking to one of our ads. We do not send
+              your street address, vehicle details or notes, and the tool is switched off on account, sign-in and staff
+              pages.
             </p>
             <p className="text-muted-foreground leading-relaxed mt-4">
               You can change your choice at any time through <strong>Privacy settings</strong> at the bottom of any page.

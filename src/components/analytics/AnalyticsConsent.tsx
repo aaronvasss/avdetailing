@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ANALYTICS_PREFERENCE_KEY, readAnalyticsPreference, type AnalyticsPreference } from "@/lib/analytics-policy";
 import { AnalyticsRuntime, browserAnalyticsPort, observeAnalyticsNavigation } from "@/lib/analytics-runtime";
 import { contactMethod, type MeasurementEvent } from "@/lib/analytics-events";
-import { AdConversionsContext, AdMeasurementPrompt, useAdMeasurement } from "./AdMeasurement";
+import { AD_NOTICE, AdConversionsContext, AdMeasurementPrompt, useAdMeasurement } from "./AdMeasurement";
 
 const ConsentContext = createContext<{ openSettings: () => void; track: (event: MeasurementEvent | null, occurrence: object) => void } | null>(null);
 const ignoreMeasurement = () => {};
@@ -82,7 +82,7 @@ export function AnalyticsConsentProvider({ children }: { children: ReactNode }) 
     <AdConversionsContext.Provider value={ads.conversions}>{children}</AdConversionsContext.Provider>
     {ads.promptVisible && !settingsOpen && <AdMeasurementPrompt pathname={location.pathname} onChoose={ads.choose} />}
     <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-      <DialogContent className="w-[calc(100%-2rem)] max-w-md rounded-md">
+      <DialogContent className="w-[calc(100%-2rem)] max-w-md rounded-md max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Privacy settings</DialogTitle>
           <DialogDescription>Choose whether Google Analytics may measure visits to public pages. You can change this preference anytime.</DialogDescription>
@@ -92,7 +92,7 @@ export function AnalyticsConsentProvider({ children }: { children: ReactNode }) 
         {actions}
         <div className="space-y-3 border-t border-border pt-4">
           <h3 className="text-sm font-semibold">ChatGPT ad measurement</h3>
-          <p className="text-sm text-muted-foreground">Choose whether OpenAI's measurement tool may record that a booking request or payment happened on this site. We never send your name, contact details or vehicle.</p>
+          <p className="text-sm text-muted-foreground">{AD_NOTICE.en.body}</p>
           <p className="text-sm text-muted-foreground">Current ad measurement choice: {adStatus}</p>
           <div className="flex flex-wrap gap-3">
             <Button variant="outline" onClick={() => { ads.choose("declined"); setSettingsOpen(false); }}>Decline ad measurement</Button>

@@ -2,19 +2,21 @@ import { describe, expect, it } from "vitest";
 import { ChatGptAdsRuntime, type AdsPort } from "@/lib/chatgpt-ads-runtime";
 import {
   AD_CONSENT_KEY, AD_CONSENT_NOTICE, CHATGPT_ADS_PIXEL_ID, adChoiceRecord, adMeasurementPage, adReferrerSafe,
-  opaqueEventId, readAdChoice, verifiedPaidCents,
+  opaqueEventId, readAdChoice,
 } from "@/lib/chatgpt-ads-policy";
+import { orderEventId, paidCheckoutCents } from "../../supabase/functions/verify-checkout-conversion/verify";
 
 const BOOKING = "0b6f2c1e-5d6a-4f0e-9a51-3d2b7c8e9f10";
-const SESSION = "cs_test_abc123";
-function setup(over: Partial<Record<"origin" | "path" | "referrer", string>> & { gpc?: boolean; matchingOff?: boolean | "fail" } = {}) {
-  const state = { commands: [] as unknown[][], starts: 0, clears: 0, sent: [] as string[], checks: 0, gpc: over.gpc ?? false };
+const SESSION = "cs_live_a1B2c3D4e5F6g7H8i9J0k1L2m3N4";
+const ORDER_ID = "av_order_8b20bd3f7e9ec57b328013a9fe3a8e9e"; // sha256 of the booking, as the server returns it
+function setup(over: Partial<Record<"origin" | "path" | "referrer", string>> & { gpc?: boolean; cannotHide?: boolean } = {}) {
+  const state = { commands: [] as unknown[][], starts: 0, clears: 0, sent: [] as string[], hidden: 0, referrer: over.referrer ?? "", gpc: over.gpc ?? false };
   const port: AdsPort = {
     origin: () => over.origin ?? "https://avdetailing.net",
     pathname: () => over.path ?? "/book",
-    referrer: () => over.referrer ?? "",
+    referrer: () => state.referrer,
+    hideReferrer: () => { state.hidden++; if (!over.cannotHide) state.referrer = ""; },
     gpc: () => state.gpc,
-    matchingOff: () => { state.checks++; return over.matchingOff === "fail" ? Promise.reject(new Error("offline")) : Promise.resolve(over.matchingOff ?? true); },
     start: () => { state.starts++; },
     command: (...args) => { state.commands.push(args); },
     clear: () => { state.clears++; },
@@ -30,7 +32,7 @@ describe("ChatGPT Ads pixel gate", () => {
     const { port, state } = setup();
     const runtime = new ChatGptAdsRuntime(port);
     runtime.navigate("/book"); runtime.navigate("/"); await settle();
-    expect(state).toMatchObject({ starts: 0, checks: 0, commands: [] });
+    expect(state).toMatchObject({ starts: 0, commands: [] });
     runtime.setChoice("accepted"); runtime.navigate("/book"); runtime.navigate("/services"); await settle();
     expect(state.starts).toBe(1);
     expect(state.commands).toEqual([["consent", true], ["init", { pixelId: CHATGPT_ADS_PIXEL_ID }]]);
@@ -46,35 +48,41 @@ describe("ChatGPT Ads pixel gate", () => {
     ["a manage link", { path: "/booking/manage" }, "accepted"],
     ["a cancel link carrying a booking ID", { path: `/cancel/${BOOKING}` }, "accepted"],
     ["sign-in", { path: "/auth" }, "accepted"],
-    ["a referrer path that carries an ID", { referrer: `https://avdetailing.net/cancel/${BOOKING}` }, "accepted"],
-    ["an external referrer with a path", { referrer: "https://mail.example.com/thread/abc" }, "accepted"],
+    ["a referrer carrying an ID that cannot be hidden", { referrer: `https://avdetailing.net/cancel/${BOOKING}`, cannotHide: true }, "accepted"],
   ] as const)("stays off for %s", async (_label, over, choice) => {
     const { port, state, measures } = setup(over);
     const runtime = new ChatGptAdsRuntime(port);
     runtime.setChoice(choice); runtime.navigate(port.pathname());
-    await runtime.lead(BOOKING); await runtime.order(BOOKING, 15000); await settle();
+    await runtime.lead(BOOKING); runtime.order(ORDER_ID, 15000); await settle();
     expect(state.starts).toBe(0);
     expect(measures()).toEqual([]);
     expect(runtime.canMeasure()).toBe(false);
   });
 
-  it.each([[false], ["fail"]] as const)("stays off when automatic matching is not confirmed off (%s)", async matchingOff => {
-    const { port, state, measures } = setup({ matchingOff });
-    const runtime = new ChatGptAdsRuntime(port, "accepted");
-    runtime.navigate("/book"); await runtime.lead(BOOKING); await settle();
-    expect(state.starts).toBe(0);
-    expect(state.commands).toEqual([]);
-    expect(measures()).toEqual([]);
-    expect(runtime.canMeasure()).toBe(false);
-  });
+  it.each([`https://avdetailing.net/booking/manage?token=x`, "https://checkout.stripe.com/c/pay/cs_live_secret"])(
+    "hides the unsafe referrer %s before the pixel can read it", async referrer => {
+      const { port, state } = setup({ path: "/booking/success", referrer });
+      const runtime = new ChatGptAdsRuntime(port, "accepted");
+      expect(state.starts).toBe(0);
+      runtime.navigate("/booking/success");
+      expect(state.referrer).toBe("");
+      expect(state.starts).toBe(1);
+    });
 
-  it("does not measure on private pages after loading on a public one", async () => {
-    const { port, measures } = setup();
+  it("switches the pixel off on private pages, sends nothing there, and back on for public pages", async () => {
+    const { port, state, measures } = setup();
     const runtime = new ChatGptAdsRuntime(port, "accepted");
-    runtime.navigate("/book"); await settle();
-    runtime.navigate("/admin");
-    await runtime.lead(BOOKING); await runtime.order(BOOKING, 15000);
-    expect(measures()).toEqual([]);
+    runtime.navigate("/book");
+    for (const path of ["/admin", "/account", "/auth", `/cancel/${BOOKING}`]) {
+      runtime.navigate(path);
+      expect(state.commands.at(-1)).toEqual(["consent", false]); // also stops form matching
+      await runtime.lead(BOOKING); runtime.order(ORDER_ID, 15000);
+      expect(measures()).toEqual([]);
+      runtime.navigate("/book");
+      expect(state.commands.at(-1)).toEqual(["consent", true]);
+    }
+    expect(state.starts).toBe(1);
+    expect(state.clears).toBe(0);
   });
 
   it("revoking stops the pixel, clears its cookies and drops later events; re-allowing does not replay them", async () => {
@@ -109,59 +117,71 @@ describe("ChatGPT Ads conversions", () => {
   it("does not resend after a refresh or revisit in the same browser", async () => {
     const first = setup();
     const a = new ChatGptAdsRuntime(first.port, "accepted");
-    a.navigate("/booking/success"); await a.order(BOOKING, 15541); await settle();
+    a.navigate("/booking/success"); a.order(ORDER_ID, 15541);
     expect(first.measures()).toHaveLength(1);
     const again = setup({ path: "/booking/success" });
     again.state.sent.push(...first.state.sent); // same browser storage
     const b = new ChatGptAdsRuntime(again.port, "accepted");
-    b.navigate("/booking/success"); await b.order(BOOKING, 15541); await settle();
+    b.navigate("/booking/success"); b.order(ORDER_ID, 15541);
     expect(again.measures()).toEqual([]);
   });
 
-  it("sends order_created with the paid amount in USD cents and a different ID than the lead", async () => {
+  it("sends order_created with the verified amount in USD cents and the server's opaque ID", async () => {
     const { port, measures } = setup({ path: "/booking/success", referrer: "https://checkout.stripe.com/" });
     const runtime = new ChatGptAdsRuntime(port, "accepted");
     runtime.navigate("/booking/success");
-    await runtime.order(BOOKING, 15541); await settle();
-    const id = await opaqueEventId("order", BOOKING);
-    expect(measures()).toEqual([["measure", "order_created", { type: "contents", amount: 15541, currency: "USD" }, { event_id: id }]]);
-    expect(id).not.toBe(await opaqueEventId("lead", BOOKING));
+    runtime.order(ORDER_ID, 15541);
+    expect(measures()).toEqual([["measure", "order_created", { type: "contents", amount: 15541, currency: "USD" }, { event_id: ORDER_ID }]]);
+    expect(ORDER_ID).toBe(await orderEventId(BOOKING));
+    expect(ORDER_ID).toBe(await opaqueEventId("order", BOOKING));
+    expect(ORDER_ID).not.toBe(await opaqueEventId("lead", BOOKING));
+    expect(ORDER_ID).not.toContain(BOOKING);
   });
 
-  it.each([0, -5, 155.41, Number.NaN])("never sends an order for the invalid amount %s", async cents => {
-    const { port, measures } = setup({ path: "/booking/success" });
-    const runtime = new ChatGptAdsRuntime(port, "accepted");
-    runtime.navigate("/booking/success"); await runtime.order(BOOKING, cents); await settle();
-    expect(measures()).toEqual([]);
-  });
+  it.each([[ORDER_ID, 0], [ORDER_ID, -5], [ORDER_ID, 155.41], [ORDER_ID, Number.NaN], [BOOKING, 15541], [SESSION, 15541], ["", 15541]])(
+    "never sends an order for %s / %s", async (id, cents) => {
+      const { port, measures } = setup({ path: "/booking/success" });
+      const runtime = new ChatGptAdsRuntime(port, "accepted");
+      runtime.navigate("/booking/success"); runtime.order(id, cents);
+      expect(measures()).toEqual([]);
+    });
 });
 
-describe("verified payment", () => {
-  const booking = { id: BOOKING, payment_status: "paid", payment_method: "online", stripe_checkout_session_id: SESSION };
-  const record = { booking_id: BOOKING, amount_cents: 15541, currency: "usd", status: "succeeded", payment_type: "booking", stripe_checkout_session_id: SESSION };
-  it("returns the ledger amount for a paid online booking", () => {
-    expect(verifiedPaidCents(SESSION, booking, [record])).toBe(15541);
+describe("server-side paid checkout verification", () => {
+  const NOW = 1_798_000_000;
+  const session = { id: SESSION, object: "checkout.session", livemode: true, mode: "payment", status: "complete", payment_status: "paid",
+    amount_total: 15541, currency: "usd", created: NOW - 120, metadata: { booking_id: BOOKING } };
+  // Guest and signed-in bookings verify the same way: no account is involved.
+  const booking = { id: BOOKING, status: "confirmed", payment_status: "paid", stripe_checkout_session_id: SESSION };
+  it("returns the cents Stripe collected for a guest's paid checkout", () => {
+    expect(paidCheckoutCents(SESSION, session, booking, NOW)).toBe(15541);
+  });
+  it("does not wait for our own records to catch up once Stripe confirms payment", () => {
+    expect(paidCheckoutCents(SESSION, session, { ...booking, status: "pending_payment", payment_status: "pending" }, NOW)).toBe(15541);
   });
   it.each([
-    ["pending payment", { ...booking, payment_status: "pending" }, [record]],
-    ["failed payment", { ...booking, payment_status: "failed" }, [record]],
-    ["expired checkout", { ...booking, payment_status: "expired" }, [record]],
-    ["unpaid pay-later booking", { ...booking, payment_status: "unpaid", payment_method: "in_person" }, [record]],
-    ["refunded payment", { ...booking, payment_status: "refunded" }, [record]],
-    ["marked paid outside checkout", { ...booking, payment_method: "in_person" }, [record]],
-    ["another checkout session", { ...booking, stripe_checkout_session_id: "cs_other" }, [record]],
-    ["no booking found (a mere visit)", null, [record]],
-    ["paid with no ledger entry", booking, []],
-    ["a tip entry only", booking, [{ ...record, payment_type: "tip" }]],
-    ["an unsuccessful ledger entry", booking, [{ ...record, status: "failed" }]],
-    ["a non-USD entry", booking, [{ ...record, currency: "cad" }]],
-    ["a zero amount", booking, [{ ...record, amount_cents: 0 }]],
-    ["duplicate ledger entries", booking, [record, record]],
-  ])("reports nothing for %s", (_label, b, records) => {
-    expect(verifiedPaidCents(SESSION, b, records)).toBeNull();
+    ["an unpaid session", { ...session, payment_status: "unpaid" }, booking],
+    ["an open (abandoned) session", { ...session, status: "open", payment_status: "unpaid" }, booking],
+    ["an expired session", { ...session, status: "expired", payment_status: "unpaid" }, booking],
+    ["a test-mode session", { ...session, livemode: false }, booking],
+    ["a subscription session", { ...session, mode: "subscription" }, booking],
+    ["a tip payment", { ...session, metadata: { booking_id: BOOKING, payment_type: "tip" } }, booking],
+    ["a deposit payment", { ...session, metadata: { quote_id: "q1", booking_id: BOOKING } }, booking],
+    ["a non-USD payment", { ...session, currency: "cad" }, booking],
+    ["a zero amount", { ...session, amount_total: 0 }, booking],
+    ["a session Stripe returned for another ID", { ...session, id: "cs_live_zzzzzzzzzzzzzzzzzzzzzzzz" }, booking],
+    ["a session older than a day", { ...session, created: NOW - 90_000 }, booking],
+    ["a session for a different booking", { ...session, metadata: { booking_id: "other" } }, booking],
+    ["a booking tied to another checkout", session, { ...booking, stripe_checkout_session_id: "cs_live_otherotherotherother" }],
+    ["a cancelled booking", session, { ...booking, status: "cancelled" }],
+    ["a refunded booking", session, { ...booking, payment_status: "refunded" }],
+    ["no booking for the session", session, null],
+    ["no Stripe session", null, booking],
+  ])("verifies nothing for %s", (_label, s, b) => {
+    expect(paidCheckoutCents(SESSION, s, b, NOW)).toBeNull();
   });
-  it("reports nothing without a checkout session", () => {
-    expect(verifiedPaidCents(null, booking, [record])).toBeNull();
+  it.each([BOOKING, "cs_live_short", "cs_live_abc/../x", ""])("rejects the malformed session ID %s", id => {
+    expect(paidCheckoutCents(id, { ...session, id }, { ...booking, stripe_checkout_session_id: id }, NOW)).toBeNull();
   });
 });
 
@@ -186,7 +206,7 @@ describe("advertising choice and page rules", () => {
   it("accepts only referrers that cannot carry an identifier", () => {
     for (const ok of ["", "https://chatgpt.com/", "https://checkout.stripe.com/", "android-app://com.openai.chatgpt/", "https://avdetailing.net/book"])
       expect(adReferrerSafe(ok)).toBe(true);
-    for (const bad of ["https://avdetailing.net/booking/manage?token=x", "https://avdetailing.net/account",
+    for (const bad of ["https://avdetailing.net/booking/manage?token=x", "https://avdetailing.net/account", "https://mail.example.com/thread/abc",
       "https://checkout.stripe.com/c/pay/cs_live_1", "https://user:pw@example.com/", "not a url"]) expect(adReferrerSafe(bad)).toBe(false);
   });
 });

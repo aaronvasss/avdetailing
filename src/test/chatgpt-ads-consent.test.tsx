@@ -5,32 +5,27 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import { AnalyticsConsentProvider, AnalyticsSettingsControl } from "@/components/analytics/AnalyticsConsent";
 import { useAdConversions, usePaidOrderConversion } from "@/components/analytics/AdMeasurement";
-import { AD_CONSENT_KEY, CHATGPT_ADS_CONFIG_URL, CHATGPT_ADS_PIXEL_ID, adChoiceRecord, opaqueEventId, readAdChoice } from "@/lib/chatgpt-ads-policy";
+import { AD_CONSENT_KEY, CHATGPT_ADS_PIXEL_ID, adChoiceRecord, opaqueEventId, readAdChoice } from "@/lib/chatgpt-ads-policy";
 import { ANALYTICS_PREFERENCE_KEY } from "@/lib/analytics-policy";
 
-const db = vi.hoisted(() => ({ booking: null as unknown, records: [] as unknown[], reads: [] as string[] }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: (table: string) => {
-  db.reads.push(table);
-  const result = table === "bookings" ? { data: db.booking, error: null } : { data: db.records, error: null };
-  const query: Record<string, unknown> = { select: () => query, eq: () => query, maybeSingle: async () => result,
-    then: (resolve: (v: unknown) => unknown) => Promise.resolve(result).then(resolve) };
-  return query;
-} } }));
+const api = vi.hoisted(() => ({ answer: { verified: false } as unknown, calls: [] as unknown[][] }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: async (...args: unknown[]) => {
+  api.calls.push(args); return { data: api.answer, error: null };
+} } } }));
 
 const BOOKING = "0b6f2c1e-5d6a-4f0e-9a51-3d2b7c8e9f10";
-const SESSION = "cs_test_abc123";
+const SESSION = "cs_live_a1B2c3D4e5F6g7H8i9J0k1L2m3N4";
+const ORDER_ID = "av_order_8b20bd3f7e9ec57b328013a9fe3a8e9e";
 type W = Window & { oaiq?: { q: ArrayLike<unknown>[] } };
 const calls = () => ((window as W).oaiq?.q || []).map(args => Array.from(args));
 const pixelScripts = () => document.querySelectorAll("script[src*='openai.com']").length;
-let matching: unknown;
 let fetched: string[];
 const setGpc = (on: boolean) => Object.defineProperty(navigator, "globalPrivacyControl", { value: on, configurable: true });
 
 beforeEach(() => {
-  matching = { automatic_advanced_matching_enabled: false };
   fetched = [];
-  db.booking = null; db.records = []; db.reads = [];
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => { fetched.push(String(url)); return new Response(JSON.stringify(matching), { status: 200 }); }));
+  api.answer = { verified: false }; api.calls = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => { fetched.push(String(url)); return new Response("{}", { status: 200 }); }));
 });
 afterEach(() => {
   cleanup(); localStorage.clear(); vi.unstubAllGlobals(); setGpc(false);
@@ -57,7 +52,7 @@ describe("ChatGPT ad measurement consent", () => {
     expect(prompt()).toBeNull();
     expect(readAdChoice(localStorage)).toBe("accepted");
     expect(localStorage.getItem(ANALYTICS_PREFERENCE_KEY)).toBeNull(); // separate from analytics
-    expect(fetched).toEqual([CHATGPT_ADS_CONFIG_URL]);
+    expect(fetched).toEqual([]); // the app itself calls nothing; only the pixel script is added
     expect(calls()).toEqual([["consent", true], ["init", { pixelId: CHATGPT_ADS_PIXEL_ID }]]);
 
     fireEvent.click(screen.getByRole("button", { name: "Submit booking" }));
@@ -118,30 +113,40 @@ describe("ChatGPT ad measurement consent", () => {
     expect(prompt()).toBeNull(); expect(fetched).toEqual([]); expect(pixelScripts()).toBe(0);
   });
 
-  it("stays off while automatic advanced matching is on for the pixel", async () => {
-    matching = { automatic_advanced_matching_enabled: true };
+  it("tells visitors about automatic matching in English and Spanish before they choose", async () => {
+    view();
+    const en = await screen.findByRole("region", { name: "Ad measurement choice" });
+    expect(en).toHaveTextContent(/reads contact details you type into our forms \(email, phone, name, city, state, ZIP\)/);
+    expect(en).toHaveTextContent(/one-way code/);
+    cleanup();
+    view("/es");
+    const es = await screen.findByRole("region", { name: "Elección de medición de anuncios" });
+    expect(es).toHaveTextContent(/lee los datos de contacto que escriba en nuestros formularios/);
+    expect(es).toHaveTextContent(/código irreversible/);
+  });
+
+  it("never hands the pixel customer details itself", async () => {
     localStorage.setItem(AD_CONSENT_KEY, adChoiceRecord("accepted"));
     view();
-    fireEvent.click(screen.getByRole("button", { name: "Submit booking" }));
-    await waitFor(() => expect(fetched).toEqual([CHATGPT_ADS_CONFIG_URL]));
-    await new Promise(r => setTimeout(r, 20));
-    expect(pixelScripts()).toBe(0); expect((window as W).oaiq).toBeUndefined();
+    await waitFor(() => expect(calls()).toHaveLength(2));
+    expect(calls()[1]).toEqual(["init", { pixelId: CHATGPT_ADS_PIXEL_ID }]);
+    expect(JSON.stringify(calls())).not.toMatch(/user|sha256|email|phone/);
   });
 });
 
 describe("order_created on the confirmation page", () => {
-  const booking = { id: BOOKING, payment_status: "paid", payment_method: "online", stripe_checkout_session_id: SESSION };
-  const record = { booking_id: BOOKING, amount_cents: 15541, currency: "usd", status: "succeeded", payment_type: "booking", stripe_checkout_session_id: SESSION };
   const orders = () => calls().filter(c => c[0] === "measure");
+  const paid = { verified: true, amount_cents: 15541, currency: "USD", event_id: ORDER_ID };
 
-  it("sends the ledger amount once for a verified paid booking, and not again on a revisit", async () => {
+  it("sends the server-verified amount once (guest or signed in), and not again on a revisit", async () => {
     localStorage.setItem(AD_CONSENT_KEY, adChoiceRecord("accepted"));
-    db.booking = booking; db.records = [record];
+    api.answer = paid;
     view("/booking/success", <Success />);
     await waitFor(() => expect(orders()).toHaveLength(1));
-    expect(orders()[0]).toEqual(["measure", "order_created", { type: "contents", amount: 15541, currency: "USD" }, { event_id: await opaqueEventId("order", BOOKING) }]);
+    expect(orders()[0]).toEqual(["measure", "order_created", { type: "contents", amount: 15541, currency: "USD" }, { event_id: ORDER_ID }]);
+    expect(api.calls).toEqual([["verify-checkout-conversion", { body: { session_id: SESSION } }]]);
+    expect(JSON.stringify(calls())).not.toContain(SESSION); // the session ID only ever goes to our backend
     expect(JSON.stringify(calls())).not.toContain(BOOKING);
-    expect(JSON.stringify(calls())).not.toContain(SESSION);
     cleanup();
     view("/booking/success", <Success />);
     await new Promise(r => setTimeout(r, 50));
@@ -149,23 +154,25 @@ describe("order_created on the confirmation page", () => {
   });
 
   it.each([
-    ["a pending payment", { ...booking, payment_status: "pending" }, [record]],
-    ["a failed payment", { ...booking, payment_status: "failed" }, [record]],
-    ["a visit with no booking", null, [record]],
-    ["a paid booking with no ledger entry", booking, []],
-  ])("sends nothing for %s", async (_label, b, records) => {
+    ["an unverified checkout (pending, failed, expired or unknown)", { verified: false }],
+    ["a verified answer with an invalid amount", { ...paid, amount_cents: 0 }],
+    ["a verified answer without a valid event ID", { ...paid, event_id: BOOKING }],
+    ["an empty answer", null],
+  ])("sends nothing for %s", async (_label, answer) => {
     localStorage.setItem(AD_CONSENT_KEY, adChoiceRecord("accepted"));
-    db.booking = b; db.records = records;
+    api.answer = answer;
     view("/booking/success", <Success />);
-    await waitFor(() => expect(db.reads).toContain("bookings"));
+    await waitFor(() => expect(api.calls).toHaveLength(1));
     await new Promise(r => setTimeout(r, 50));
     expect(orders()).toEqual([]);
   });
 
-  it("reads no payment data without permission", async () => {
-    db.booking = booking; db.records = [record];
-    view("/booking/success", <Success />);
-    await new Promise(r => setTimeout(r, 50));
-    expect(db.reads).toEqual([]); expect(orders()).toEqual([]);
-  });
+  it.each([["without a choice", null, false], ["after Decline", adChoiceRecord("declined"), false], ["with Global Privacy Control", adChoiceRecord("accepted"), true]])(
+    "asks the backend nothing %s", async (_label, saved, gpc) => {
+      if (saved) localStorage.setItem(AD_CONSENT_KEY, saved);
+      setGpc(gpc); api.answer = paid;
+      view("/booking/success", <Success />);
+      await new Promise(r => setTimeout(r, 50));
+      expect(api.calls).toEqual([]); expect(orders()).toEqual([]);
+    });
 });

@@ -274,6 +274,7 @@
 ## ChatGPT Ads conversion tracking (2026-12-23)
 - [x] Pixel loader gated by a separate ad-measurement choice, GPC, production address, public pages and safe referrers; prompt + Privacy settings; privacy policy section.
 - [x] lead_created after a saved booking/accepted quote; order_created only for a verified paid checkout with the ledger amount. Mock-only tests.
-- [ ] Owner: turn OFF "Automatic advanced matching" for the pixel in OpenAI Ads Manager (the app keeps the pixel off while it is on).
-- [ ] Needs owner approval (backend): server-side paid verification so guest checkouts can report order_created.
-- [ ] Not published; no real event sent or seen in Ads Manager yet.
+- [x] Owner approved automatic advanced matching ON; off gate removed, EN/ES prompt and privacy notice describe it; pixel pauses on private pages.
+- [x] verify-checkout-conversion deployed: Stripe-verified paid checkout (guests included), amount + opaque event ID only.
+- [ ] Owner publishes the website (agent must not). Until then the live site sends nothing.
+- [ ] After publishing: confirm one real event in OpenAI Ads Manager test view; a real paid checkout has never been verified end to end.
