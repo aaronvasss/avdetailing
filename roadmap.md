@@ -257,7 +257,6 @@
 - [ ] GHL_WEBHOOK_URL secret: waiting for owner to add it (the function does nothing until it is set).
 
 ## Booking-times privacy (waiting on a website publish)
-- Source/preview calendar uses `get_full_start_times` (live in the database). After the owner publishes the website, apply `scripts/pending-migrations/retire_public_day_bookings.sql` to switch off public access to `get_day_bookings`, then mark the security finding fixed. Do not apply before publishing: the published calendar still depends on it.
 
 ## Job costs for profit (2026-12-21)
 - [x] Admin-only cost tables, product cost fields (Services), travel cost (Business Settings), extra expense/miles (booking edit), shared jobProfit helper + tests. 860 tests pass; mocked preview check passed.

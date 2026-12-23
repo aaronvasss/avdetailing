@@ -141,6 +141,13 @@
       "when": 1797828506646,
       "tag": "0019_admin_cost_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797994104413,
+      "tag": "0020_retire_public_day_bookings",
+      "breakpoints": true
     }
   ]
 }
